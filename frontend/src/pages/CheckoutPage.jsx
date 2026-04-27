@@ -1,0 +1,485 @@
+import './CheckoutPage.css';
+import { useEffect, useMemo, useState } from 'react';
+import axios from 'axios';
+import { Link, useNavigate } from 'react-router-dom';
+import Header from '../components/Header';
+import Footer from '../components/Footer';
+import { useCart } from '../context/CartContext';
+import { calculateDiscount, getActiveMembership } from '../utils/membershipUtils';
+
+function CheckoutPage() {
+  const navigate = useNavigate();
+  const cart = useCart();
+
+  const cartItems = cart.cartItems || cart.items || [];
+  const clearCart = cart.clearCart;
+
+  const customerUser = useMemo(() => {
+    try {
+      return JSON.parse(localStorage.getItem('customerUser') || 'null');
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const [customer, setCustomer] = useState({
+    fullName: '',
+    phone: '',
+    email: '',
+    address: '',
+    city: '',
+    state: '',
+    pincode: '',
+    notes: '',
+  });
+
+  const [membership, setMembership] = useState(null);
+  const [discountPercent, setDiscountPercent] = useState(0);
+  const [paymentMethod, setPaymentMethod] = useState('cod');
+  const [loading, setLoading] = useState(false);
+  const [locationLoading, setLocationLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  const subtotal = cartItems.reduce(
+    (sum, item) => sum + Number(item.price || 0) * Number(item.quantity || 1),
+    0
+  );
+
+  const membershipDiscount = calculateDiscount(subtotal, discountPercent);
+  const discountedSubtotal = subtotal - membershipDiscount;
+  const shipping = discountedSubtotal >= 1499 || discountedSubtotal === 0 ? 0 : 99;
+  const grandTotal = discountedSubtotal + shipping;
+  const totalItems = cartItems.reduce((sum, item) => sum + Number(item.quantity || 1), 0);
+
+  useEffect(() => {
+    if (customerUser) {
+      setCustomer((prev) => ({
+        ...prev,
+        fullName: customerUser.full_name || '',
+        email: customerUser.email || '',
+        phone: customerUser.phone || '',
+      }));
+
+      fetchMembership(customerUser.email);
+      fetchDefaultAddress(customerUser.id);
+    }
+  }, [customerUser?.id, customerUser?.email]);
+
+  const fetchMembership = async (email) => {
+    try {
+      const data = await getActiveMembership(email);
+
+      if (data.hasMembership) {
+        setMembership(data.membership);
+        setDiscountPercent(data.discountPercent);
+      } else {
+        setMembership(null);
+        setDiscountPercent(0);
+      }
+    } catch {
+      setMembership(null);
+      setDiscountPercent(0);
+    }
+  };
+
+  const fetchDefaultAddress = async (userId) => {
+    if (!userId) return;
+
+    try {
+      const res = await axios.get(`http://localhost:5000/users/${userId}/default-address`);
+
+      if (res.data) {
+        setCustomer((prev) => ({
+          ...prev,
+          fullName: res.data.full_name || prev.fullName,
+          phone: res.data.phone || prev.phone,
+          address: res.data.address_line || '',
+          city: res.data.city || '',
+          state: res.data.state || '',
+          pincode: res.data.pincode || '',
+        }));
+      }
+    } catch (err) {
+      console.error('Default address fetch error:', err);
+    }
+  };
+
+  const fetchCurrentLocation = () => {
+    setError('');
+
+    if (!navigator.geolocation) {
+      setError('Location is not supported in this browser.');
+      return;
+    }
+
+    setLocationLoading(true);
+
+    navigator.geolocation.getCurrentPosition(
+      async (position) => {
+        try {
+          const { latitude, longitude } = position.coords;
+
+          const res = await axios.get('http://localhost:5000/location/reverse-geocode', {
+            params: {
+              lat: latitude,
+              lon: longitude,
+            },
+          });
+
+          setCustomer((prev) => ({
+            ...prev,
+            address: res.data.addressLine || res.data.fullAddress || prev.address,
+            city: res.data.city || prev.city,
+            state: res.data.state || prev.state,
+            pincode: res.data.pincode || prev.pincode,
+          }));
+        } catch (err) {
+          console.error('Location fetch error:', err);
+          setError('Failed to fetch location address. Please enter address manually.');
+        } finally {
+          setLocationLoading(false);
+        }
+      },
+      () => {
+        setLocationLoading(false);
+        setError('Location permission denied. Please allow location or enter address manually.');
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 15000,
+        maximumAge: 0,
+      }
+    );
+  };
+
+  const loadRazorpayScript = () =>
+    new Promise((resolve) => {
+      if (window.Razorpay) return resolve(true);
+
+      const script = document.createElement('script');
+      script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+      script.onload = () => resolve(true);
+      script.onerror = () => resolve(false);
+      document.body.appendChild(script);
+    });
+
+  const validateForm = () => {
+    if (!cartItems.length) {
+      setError('Your cart is empty.');
+      return false;
+    }
+
+    if (
+      !customer.fullName ||
+      !customer.phone ||
+      !customer.address ||
+      !customer.city ||
+      !customer.state ||
+      !customer.pincode
+    ) {
+      setError('Please fill all required delivery details.');
+      return false;
+    }
+
+    return true;
+  };
+
+ const saveOrder = async (paymentData = {}) => {
+   const payload = {
+     userId: customerUser?.id || null,
+     customer,
+     items: cartItems,
+     totalItems,
+     subtotal,
+     membershipDiscount,
+     discountPercent,
+     shipping,
+     grandTotal,
+     paymentMethod,
+     paymentStatus: paymentMethod === 'online' ? 'Paid' : 'Pending',
+     razorpayOrderId: paymentData.razorpay_order_id || '',
+     razorpayPaymentId: paymentData.razorpay_payment_id || '',
+     membershipPlan: membership?.plan_name || '',
+   };
+
+   const res = await axios.post('http://localhost:5000/orders', payload);
+
+   if (res.data?.success) {
+     const orderId = res.data.orderId;
+
+     if (clearCart) {
+       clearCart();
+     }
+
+     navigate(`/thank-you?orderId=${orderId}`);
+     return;
+   }
+
+   throw new Error('Order save failed');
+ };
+
+  const handleOnlinePayment = async () => {
+    const loaded = await loadRazorpayScript();
+
+    if (!loaded) {
+      setError('Razorpay failed to load. Please check internet connection.');
+      return;
+    }
+
+    const orderRes = await axios.post('http://localhost:5000/payment/create-order', {
+      amount: grandTotal,
+      receipt: `shelke_${Date.now()}`,
+    });
+
+    const { key, order } = orderRes.data;
+
+    const options = {
+      key,
+      amount: order.amount,
+      currency: order.currency,
+      name: 'Shelke Organic',
+      description: 'Organic product order payment',
+      order_id: order.id,
+      prefill: {
+        name: customer.fullName,
+        email: customer.email,
+        contact: customer.phone,
+      },
+      theme: {
+        color: '#2f5d3a',
+      },
+      handler: async function (response) {
+        try {
+          setLoading(true);
+          setError('');
+
+          const verifyRes = await axios.post(
+            'http://localhost:5000/payment/verify',
+            response
+          );
+
+          if (!verifyRes.data?.success) {
+            setError('Payment verification failed.');
+            return;
+          }
+
+          await saveOrder(response);
+        } catch (err) {
+          console.error('Payment verification/save error:', err);
+          setError('Payment successful, but order save failed. Please contact admin.');
+        } finally {
+          setLoading(false);
+        }
+      },
+      modal: {
+        ondismiss: function () {
+          setLoading(false);
+          setError('Payment cancelled by customer.');
+        },
+      },
+    };
+
+    const razorpayCheckout = new window.Razorpay(options);
+
+    razorpayCheckout.on('payment.failed', function (response) {
+      console.error('Razorpay payment failed:', response.error);
+      setLoading(false);
+      setError(response.error?.description || 'Payment failed. Please try again.');
+    });
+
+    razorpayCheckout.open();
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+
+    try {
+      setLoading(true);
+      setError('');
+
+      if (!validateForm()) return;
+
+      if (paymentMethod === 'online') {
+        await handleOnlinePayment();
+        return;
+      }
+
+      await saveOrder();
+    } catch (err) {
+      setError(err.response?.data?.error || 'Failed to place order.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleChange = (e) => {
+    const { name, value } = e.target;
+
+    setCustomer((prev) => ({
+      ...prev,
+      [name]: value,
+    }));
+  };
+
+  return (
+    <div className="checkout-page">
+      <Header />
+
+      <main className="checkout-main">
+        <div className="checkout-container">
+          <div className="checkout-head">
+            <p>Secure Checkout</p>
+            <h1>Complete Your Order</h1>
+            <span>Membership discount and offers are applied automatically.</span>
+          </div>
+
+          {cartItems.length === 0 ? (
+            <div className="checkout-empty">
+              <h2>Your cart is empty</h2>
+              <Link to="/shop">Back To Shop</Link>
+            </div>
+          ) : (
+            <form onSubmit={handleSubmit} className="checkout-layout">
+              <section className="checkout-card">
+                <div className="checkout-card-head">
+                  <h2>Delivery Details</h2>
+                  <button type="button" onClick={fetchCurrentLocation} className="location-btn">
+                    {locationLoading ? 'Fetching...' : 'Use Current Location'}
+                  </button>
+                </div>
+
+                {error && <div className="checkout-error">{error}</div>}
+
+                <div className="checkout-grid">
+                  <div className="checkout-field">
+                    <label>Full Name *</label>
+                    <input name="fullName" value={customer.fullName} onChange={handleChange} />
+                  </div>
+
+                  <div className="checkout-field">
+                    <label>Phone *</label>
+                    <input name="phone" value={customer.phone} onChange={handleChange} />
+                  </div>
+
+                  <div className="checkout-field full">
+                    <label>Email</label>
+                    <input name="email" value={customer.email} onChange={handleChange} />
+                  </div>
+
+                  <div className="checkout-field full">
+                    <label>Address *</label>
+                    <textarea name="address" value={customer.address} onChange={handleChange} />
+                  </div>
+
+                  <div className="checkout-field">
+                    <label>City *</label>
+                    <input name="city" value={customer.city} onChange={handleChange} />
+                  </div>
+
+                  <div className="checkout-field">
+                    <label>State *</label>
+                    <input name="state" value={customer.state} onChange={handleChange} />
+                  </div>
+
+                  <div className="checkout-field">
+                    <label>Pincode *</label>
+                    <input name="pincode" value={customer.pincode} onChange={handleChange} />
+                  </div>
+
+                  <div className="checkout-field full">
+                    <label>Order Notes</label>
+                    <textarea name="notes" value={customer.notes} onChange={handleChange} placeholder="Optional" />
+                  </div>
+                </div>
+
+                <h2 className="payment-title">Payment</h2>
+
+                <div className="payment-options">
+                  <label className={paymentMethod === 'cod' ? 'active' : ''}>
+                    <input
+                      type="radio"
+                      name="paymentMethod"
+                      checked={paymentMethod === 'cod'}
+                      onChange={() => setPaymentMethod('cod')}
+                    />
+                    <div>
+                      <strong>Manual Payment</strong>
+                      <span>Admin will verify payment.</span>
+                    </div>
+                  </label>
+
+                  <label className={paymentMethod === 'online' ? 'active' : ''}>
+                    <input
+                      type="radio"
+                      name="paymentMethod"
+                      checked={paymentMethod === 'online'}
+                      onChange={() => setPaymentMethod('online')}
+                    />
+                    <div>
+                      <strong>Razorpay Online</strong>
+                      <span>UPI, card, netbanking, wallet.</span>
+                    </div>
+                  </label>
+                </div>
+              </section>
+
+              <aside className="checkout-summary">
+                <h2>Order Summary</h2>
+
+                <div className="checkout-items">
+                  {cartItems.map((item) => (
+                    <div className="checkout-item" key={item.id}>
+                      <span>{item.name} × {item.quantity || 1}</span>
+                      <strong>₹{(Number(item.price || 0) * Number(item.quantity || 1)).toFixed(2)}</strong>
+                    </div>
+                  ))}
+                </div>
+
+                {membership && (
+                  <div className="checkout-member-box">
+                    <strong>👑 {membership.plan_name} Active</strong>
+                    <span>{discountPercent}% discount applied</span>
+                  </div>
+                )}
+
+                <div className="checkout-row">
+                  <span>Subtotal</span>
+                  <strong>₹{subtotal.toFixed(2)}</strong>
+                </div>
+
+                <div className="checkout-row discount">
+                  <span>Membership Discount</span>
+                  <strong>- ₹{membershipDiscount.toFixed(2)}</strong>
+                </div>
+
+                <div className="checkout-row">
+                  <span>Shipping</span>
+                  <strong>{shipping === 0 ? 'Free' : `₹${shipping.toFixed(2)}`}</strong>
+                </div>
+
+                <div className="checkout-divider" />
+
+                <div className="checkout-row total">
+                  <span>Total</span>
+                  <strong>₹{grandTotal.toFixed(2)}</strong>
+                </div>
+
+                <button className="place-order-btn" type="submit" disabled={loading}>
+                  {loading
+                    ? 'Processing...'
+                    : paymentMethod === 'online'
+                      ? `Pay ₹${grandTotal.toFixed(2)}`
+                      : 'Place Order'}
+                </button>
+              </aside>
+            </form>
+          )}
+        </div>
+      </main>
+
+      <Footer />
+    </div>
+  );
+}
+
+export default CheckoutPage;

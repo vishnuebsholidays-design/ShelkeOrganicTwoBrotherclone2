@@ -1,0 +1,1592 @@
+const express = require('express');
+const mysql = require('mysql2');
+const cors = require('cors');
+const multer = require('multer');
+const path = require('path');
+const fs = require('fs');
+const bcrypt = require('bcryptjs');
+const crypto = require('crypto');
+
+require('dotenv').config();
+const Razorpay = require('razorpay');
+//const crypto = require('crypto');
+
+const app = express();
+app.use(cors());
+app.use(express.json());
+
+const ADMIN_KEY = 'admin123';
+
+// -------------------- UPLOADS SETUP --------------------
+const uploadsDir = path.join(__dirname, 'uploads');
+
+if (!fs.existsSync(uploadsDir)) {
+  fs.mkdirSync(uploadsDir, { recursive: true });
+}
+
+app.use('/uploads', express.static(uploadsDir));
+
+const storage = multer.diskStorage({
+  destination: (req, file, cb) => {
+    cb(null, uploadsDir);
+  },
+  filename: (req, file, cb) => {
+    const ext = path.extname(file.originalname);
+    const safeName = file.originalname
+      .replace(ext, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '-')
+      .replace(/-+/g, '-');
+
+    cb(null, `${Date.now()}-${safeName}${ext}`);
+  },
+});
+
+const upload = multer({ storage });
+
+// -------------------- MYSQL CONNECTION --------------------
+const db = mysql.createConnection({
+  host: 'localhost',
+  user: 'root',
+  password: 'Arvish@1998',
+  database: 'shelke_store',
+});
+
+db.connect((err) => {
+  if (err) {
+    console.error('DB Error:', err);
+  } else {
+    console.log('MySQL Connected');
+  }
+});
+
+// ================== RAZORPAY SETUP ==================
+const razorpay = new Razorpay({
+  key_id: process.env.RAZORPAY_KEY_ID,
+  key_secret: process.env.RAZORPAY_KEY_SECRET,
+});
+
+
+// -------------------- ADMIN MIDDLEWARE --------------------
+function verifyAdmin(req, res, next) {
+  const adminKey = req.headers['x-admin-key'];
+
+  if (!adminKey || adminKey !== ADMIN_KEY) {
+    return res.status(401).json({ error: 'Unauthorized admin access' });
+  }
+
+  next();
+}
+
+// -------------------- ADMIN LOGIN --------------------
+app.post('/admin/login', (req, res) => {
+  const { password } = req.body;
+
+  if (password === ADMIN_KEY) {
+    return res.json({ success: true, message: 'Admin login successful' });
+  }
+
+  return res.status(401).json({ success: false, error: 'Invalid admin password' });
+});
+
+// -------------------- CUSTOMER AUTH --------------------
+app.post('/auth/signup', async (req, res) => {
+  try {
+    const { fullName, email, phone, password } = req.body;
+
+    if (!fullName || !email || !password) {
+      return res.status(400).json({ error: 'Full name, email, and password are required' });
+    }
+
+    const checkSql = 'SELECT id FROM users WHERE email = ?';
+
+    db.query(checkSql, [email], async (checkErr, checkResult) => {
+      if (checkErr) {
+        console.error('Signup Check Error:', checkErr);
+        return res.status(500).json({ error: 'Failed to check existing user' });
+      }
+
+      if (checkResult.length > 0) {
+        return res.status(400).json({ error: 'User already exists with this email' });
+      }
+
+      const hashedPassword = await bcrypt.hash(password, 10);
+
+      const insertSql = `
+        INSERT INTO users (full_name, email, phone, password)
+        VALUES (?, ?, ?, ?)
+      `;
+
+      db.query(insertSql, [fullName, email, phone || '', hashedPassword], (insertErr, result) => {
+        if (insertErr) {
+          console.error('Signup Insert Error:', insertErr);
+          return res.status(500).json({ error: 'Failed to create account' });
+        }
+
+        res.json({
+          success: true,
+          message: 'Account created successfully',
+          user: {
+            id: result.insertId,
+            full_name: fullName,
+            email,
+            phone: phone || '',
+          },
+        });
+      });
+    });
+  } catch (err) {
+    console.error('Signup Error:', err);
+    res.status(500).json({ error: 'Failed to signup' });
+  }
+});
+
+app.post('/auth/login', (req, res) => {
+  const { email, password } = req.body;
+
+  if (!email || !password) {
+    return res.status(400).json({ error: 'Email and password are required' });
+  }
+
+  const sql = 'SELECT * FROM users WHERE email = ? LIMIT 1';
+
+  db.query(sql, [email], async (err, result) => {
+    if (err) {
+      console.error('Login Error:', err);
+      return res.status(500).json({ error: 'Failed to login' });
+    }
+
+    if (!result.length) {
+      return res.status(401).json({ error: 'Invalid email or password' });
+    }
+
+    const user = result[0];
+    const passwordMatched = await bcrypt.compare(password, user.password);
+
+    if (!passwordMatched) {
+      return res.status(401).json({ error: 'Invalid email or password' });
+    }
+
+    res.json({
+      success: true,
+      message: 'Login successful',
+      user: {
+        id: user.id,
+        full_name: user.full_name,
+        email: user.email,
+        phone: user.phone,
+        created_at: user.created_at,
+      },
+    });
+  });
+});
+
+// -------------------- FORGOT / RESET PASSWORD --------------------
+app.post('/auth/forgot-password', (req, res) => {
+  const { email } = req.body;
+
+  if (!email || !email.trim()) {
+    return res.status(400).json({ error: 'Email is required' });
+  }
+
+  const getUserSql = 'SELECT id, email FROM users WHERE email = ? LIMIT 1';
+
+  db.query(getUserSql, [email], (err, result) => {
+    if (err) {
+      console.error('Forgot Password Error:', err);
+      return res.status(500).json({ error: 'Failed to process forgot password request' });
+    }
+
+    if (!result.length) {
+      return res.status(404).json({ error: 'No account found with this email' });
+    }
+
+    const resetToken = crypto.randomBytes(32).toString('hex');
+    const expiryDate = new Date(Date.now() + 1000 * 60 * 30);
+
+    const updateSql = `
+      UPDATE users
+      SET reset_token = ?, reset_token_expiry = ?
+      WHERE email = ?
+    `;
+
+    db.query(updateSql, [resetToken, expiryDate, email], (updateErr) => {
+      if (updateErr) {
+        console.error('Forgot Password Update Error:', updateErr);
+        return res.status(500).json({ error: 'Failed to save reset token' });
+      }
+
+      res.json({
+        success: true,
+        message: 'Reset link generated successfully',
+        resetToken,
+        resetUrl: `http://localhost:5173/reset-password/${resetToken}`,
+      });
+    });
+  });
+});
+
+app.post('/auth/reset-password', async (req, res) => {
+  try {
+    const { token, newPassword } = req.body;
+
+    if (!token || !newPassword) {
+      return res.status(400).json({ error: 'Token and new password are required' });
+    }
+
+    const getUserSql = `
+      SELECT *
+      FROM users
+      WHERE reset_token = ?
+      LIMIT 1
+    `;
+
+    db.query(getUserSql, [token], async (err, result) => {
+      if (err) {
+        console.error('Reset Password Fetch Error:', err);
+        return res.status(500).json({ error: 'Failed to validate reset token' });
+      }
+
+      if (!result.length) {
+        return res.status(400).json({ error: 'Invalid reset token' });
+      }
+
+      const user = result[0];
+
+      if (!user.reset_token_expiry || new Date(user.reset_token_expiry) < new Date()) {
+        return res.status(400).json({ error: 'Reset token expired' });
+      }
+
+      const hashedPassword = await bcrypt.hash(newPassword, 10);
+
+      const updateSql = `
+        UPDATE users
+        SET password = ?, reset_token = NULL, reset_token_expiry = NULL
+        WHERE id = ?
+      `;
+
+      db.query(updateSql, [hashedPassword, user.id], (updateErr) => {
+        if (updateErr) {
+          console.error('Reset Password Update Error:', updateErr);
+          return res.status(500).json({ error: 'Failed to reset password' });
+        }
+
+        res.json({
+          success: true,
+          message: 'Password reset successful',
+        });
+      });
+    });
+  } catch (error) {
+    console.error('Reset Password Catch Error:', error);
+    res.status(500).json({ error: 'Failed to reset password' });
+  }
+});
+
+// -------------------- USERS --------------------
+app.get('/users/:id', (req, res) => {
+  const userId = req.params.id;
+
+  const sql = `
+    SELECT id, full_name, email, phone, created_at
+    FROM users
+    WHERE id = ?
+  `;
+
+  db.query(sql, [userId], (err, result) => {
+    if (err) {
+      console.error('User Fetch Error:', err);
+      return res.status(500).json({ error: 'Failed to fetch user' });
+    }
+
+    if (!result.length) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+
+    res.json(result[0]);
+  });
+});
+
+app.put('/users/:id', async (req, res) => {
+  try {
+    const userId = req.params.id;
+    const { fullName, email, phone, currentPassword, newPassword } = req.body;
+
+    if (!fullName || !email) {
+      return res.status(400).json({ error: 'Full name and email are required' });
+    }
+
+    const getUserSql = 'SELECT * FROM users WHERE id = ? LIMIT 1';
+
+    db.query(getUserSql, [userId], async (getErr, getResult) => {
+      if (getErr) {
+        console.error('User Get Error:', getErr);
+        return res.status(500).json({ error: 'Failed to load user' });
+      }
+
+      if (!getResult.length) {
+        return res.status(404).json({ error: 'User not found' });
+      }
+
+      const existingUser = getResult[0];
+
+      const checkEmailSql = 'SELECT id FROM users WHERE email = ? AND id != ? LIMIT 1';
+
+      db.query(checkEmailSql, [email, userId], async (emailErr, emailResult) => {
+        if (emailErr) {
+          console.error('Email Check Error:', emailErr);
+          return res.status(500).json({ error: 'Failed to validate email' });
+        }
+
+        if (emailResult.length > 0) {
+          return res.status(400).json({ error: 'This email is already used by another account' });
+        }
+
+        let finalPassword = existingUser.password;
+
+        if (newPassword && newPassword.trim()) {
+          if (!currentPassword || !currentPassword.trim()) {
+            return res.status(400).json({ error: 'Current password is required to set a new password' });
+          }
+
+          const passwordMatched = await bcrypt.compare(currentPassword, existingUser.password);
+
+          if (!passwordMatched) {
+            return res.status(400).json({ error: 'Current password is incorrect' });
+          }
+
+          finalPassword = await bcrypt.hash(newPassword, 10);
+        }
+
+        const updateSql = `
+          UPDATE users
+          SET full_name = ?, email = ?, phone = ?, password = ?
+          WHERE id = ?
+        `;
+
+        db.query(updateSql, [fullName, email, phone || '', finalPassword, userId], (updateErr) => {
+          if (updateErr) {
+            console.error('User Update Error:', updateErr);
+            return res.status(500).json({ error: 'Failed to update profile' });
+          }
+
+          const freshUserSql = `
+            SELECT id, full_name, email, phone, created_at
+            FROM users
+            WHERE id = ?
+          `;
+
+          db.query(freshUserSql, [userId], (freshErr, freshResult) => {
+            if (freshErr) {
+              console.error('Fresh User Fetch Error:', freshErr);
+              return res.status(500).json({ error: 'Profile updated but failed to fetch latest user' });
+            }
+
+            res.json({
+              success: true,
+              message: 'Profile updated successfully',
+              user: freshResult[0],
+            });
+          });
+        });
+      });
+    });
+  } catch (err) {
+    console.error('User Update Catch Error:', err);
+    res.status(500).json({ error: 'Failed to update profile' });
+  }
+});
+
+// -------------------- ADDRESS BOOK --------------------
+app.get('/users/:id/addresses', (req, res) => {
+  const userId = req.params.id;
+
+  const sql = `
+    SELECT *
+    FROM user_addresses
+    WHERE user_id = ?
+    ORDER BY is_default DESC, id DESC
+  `;
+
+  db.query(sql, [userId], (err, result) => {
+    if (err) {
+      console.error('Address Fetch Error:', err);
+      return res.status(500).json({ error: 'Failed to fetch addresses' });
+    }
+
+    res.json(result);
+  });
+});
+
+app.get('/users/:id/default-address', (req, res) => {
+  const userId = req.params.id;
+
+  const sql = `
+    SELECT *
+    FROM user_addresses
+    WHERE user_id = ? AND is_default = 1
+    ORDER BY id DESC
+    LIMIT 1
+  `;
+
+  db.query(sql, [userId], (err, result) => {
+    if (err) {
+      console.error('Default Address Fetch Error:', err);
+      return res.status(500).json({ error: 'Failed to fetch default address' });
+    }
+
+    if (!result.length) {
+      return res.json(null);
+    }
+
+    res.json(result[0]);
+  });
+});
+
+app.post('/users/:id/addresses', (req, res) => {
+  const userId = req.params.id;
+  const {
+    fullName,
+    phone,
+    addressLine,
+    city,
+    state,
+    pincode,
+    landmark,
+    addressType,
+    isDefault,
+  } = req.body;
+
+  if (!fullName || !phone || !addressLine || !city || !state || !pincode) {
+    return res.status(400).json({ error: 'Please fill all required address fields' });
+  }
+
+  const insertAddress = () => {
+    const sql = `
+      INSERT INTO user_addresses
+      (user_id, full_name, phone, address_line, city, state, pincode, landmark, address_type, is_default)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `;
+
+    db.query(
+      sql,
+      [
+        userId,
+        fullName,
+        phone,
+        addressLine,
+        city,
+        state,
+        pincode,
+        landmark || '',
+        addressType || 'Home',
+        isDefault ? 1 : 0,
+      ],
+      (err, result) => {
+        if (err) {
+          console.error('Add Address Error:', err);
+          return res.status(500).json({ error: 'Failed to add address' });
+        }
+
+        res.json({
+          success: true,
+          message: 'Address added successfully',
+          addressId: result.insertId,
+        });
+      }
+    );
+  };
+
+  if (isDefault) {
+    const resetSql = `
+      UPDATE user_addresses
+      SET is_default = 0
+      WHERE user_id = ?
+    `;
+
+    db.query(resetSql, [userId], (resetErr) => {
+      if (resetErr) {
+        console.error('Reset Default Address Error:', resetErr);
+        return res.status(500).json({ error: 'Failed to reset default address' });
+      }
+
+      insertAddress();
+    });
+  } else {
+    insertAddress();
+  }
+});
+
+app.put('/users/:userId/addresses/:addressId', (req, res) => {
+  const { userId, addressId } = req.params;
+  const {
+    fullName,
+    phone,
+    addressLine,
+    city,
+    state,
+    pincode,
+    landmark,
+    addressType,
+    isDefault,
+  } = req.body;
+
+  if (!fullName || !phone || !addressLine || !city || !state || !pincode) {
+    return res.status(400).json({ error: 'Please fill all required address fields' });
+  }
+
+  const updateAddress = () => {
+    const sql = `
+      UPDATE user_addresses
+      SET
+        full_name = ?,
+        phone = ?,
+        address_line = ?,
+        city = ?,
+        state = ?,
+        pincode = ?,
+        landmark = ?,
+        address_type = ?,
+        is_default = ?
+      WHERE id = ? AND user_id = ?
+    `;
+
+    db.query(
+      sql,
+      [
+        fullName,
+        phone,
+        addressLine,
+        city,
+        state,
+        pincode,
+        landmark || '',
+        addressType || 'Home',
+        isDefault ? 1 : 0,
+        addressId,
+        userId,
+      ],
+      (err, result) => {
+        if (err) {
+          console.error('Update Address Error:', err);
+          return res.status(500).json({ error: 'Failed to update address' });
+        }
+
+        if (result.affectedRows === 0) {
+          return res.status(404).json({ error: 'Address not found' });
+        }
+
+        res.json({
+          success: true,
+          message: 'Address updated successfully',
+        });
+      }
+    );
+  };
+
+  if (isDefault) {
+    const resetSql = `
+      UPDATE user_addresses
+      SET is_default = 0
+      WHERE user_id = ?
+    `;
+
+    db.query(resetSql, [userId], (resetErr) => {
+      if (resetErr) {
+        console.error('Reset Default Before Update Error:', resetErr);
+        return res.status(500).json({ error: 'Failed to reset default address' });
+      }
+
+      updateAddress();
+    });
+  } else {
+    updateAddress();
+  }
+});
+
+app.put('/users/:userId/addresses/:addressId/default', (req, res) => {
+  const { userId, addressId } = req.params;
+
+  const resetSql = `
+    UPDATE user_addresses
+    SET is_default = 0
+    WHERE user_id = ?
+  `;
+
+  db.query(resetSql, [userId], (resetErr) => {
+    if (resetErr) {
+      console.error('Set Default Reset Error:', resetErr);
+      return res.status(500).json({ error: 'Failed to reset old default address' });
+    }
+
+    const setSql = `
+      UPDATE user_addresses
+      SET is_default = 1
+      WHERE id = ? AND user_id = ?
+    `;
+
+    db.query(setSql, [addressId, userId], (setErr, result) => {
+      if (setErr) {
+        console.error('Set Default Address Error:', setErr);
+        return res.status(500).json({ error: 'Failed to set default address' });
+      }
+
+      if (result.affectedRows === 0) {
+        return res.status(404).json({ error: 'Address not found' });
+      }
+
+      res.json({
+        success: true,
+        message: 'Default address updated',
+      });
+    });
+  });
+});
+
+app.delete('/users/:userId/addresses/:addressId', (req, res) => {
+  const { userId, addressId } = req.params;
+
+  const sql = `
+    DELETE FROM user_addresses
+    WHERE id = ? AND user_id = ?
+  `;
+
+  db.query(sql, [addressId, userId], (err, result) => {
+    if (err) {
+      console.error('Delete Address Error:', err);
+      return res.status(500).json({ error: 'Failed to delete address' });
+    }
+
+    if (result.affectedRows === 0) {
+      return res.status(404).json({ error: 'Address not found' });
+    }
+
+    res.json({
+      success: true,
+      message: 'Address deleted successfully',
+    });
+  });
+});
+
+// -------------------- CUSTOMER ORDER HISTORY --------------------
+app.get('/users/:id/orders', (req, res) => {
+  const userId = req.params.id;
+
+  const ordersSql = `
+    SELECT *
+    FROM orders
+    WHERE user_id = ?
+    ORDER BY created_at DESC, id DESC
+  `;
+
+  db.query(ordersSql, [userId], (ordersErr, ordersResult) => {
+    if (ordersErr) {
+      console.error('User Orders Fetch Error:', ordersErr);
+      return res.status(500).json({ error: 'Failed to fetch user orders' });
+    }
+
+    if (!ordersResult.length) {
+      return res.json([]);
+    }
+
+    const orderIds = ordersResult.map((order) => order.id);
+
+    const itemsSql = `
+      SELECT *
+      FROM order_items
+      WHERE order_id IN (?)
+      ORDER BY id ASC
+    `;
+
+    db.query(itemsSql, [orderIds], (itemsErr, itemsResult) => {
+      if (itemsErr) {
+        console.error('User Order Items Fetch Error:', itemsErr);
+        return res.status(500).json({ error: 'Failed to fetch order items' });
+      }
+
+      const mergedOrders = ordersResult.map((order) => ({
+        ...order,
+        items: itemsResult.filter((item) => item.order_id === order.id),
+      }));
+
+      res.json(mergedOrders);
+    });
+  });
+});
+
+// -------------------- IMAGE UPLOAD --------------------
+app.post('/admin/upload-image', verifyAdmin, upload.single('image'), (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ error: 'No image file uploaded' });
+    }
+
+    const imagePath = `/uploads/${req.file.filename}`;
+
+    res.json({
+      success: true,
+      message: 'Image uploaded successfully',
+      imagePath,
+    });
+  } catch (err) {
+    console.error('Image Upload Error:', err);
+    res.status(500).json({ error: 'Failed to upload image' });
+  }
+});
+
+// -------------------- PRODUCTS --------------------
+app.get('/products', (req, res) => {
+  const sql = 'SELECT * FROM products ORDER BY id ASC';
+
+  db.query(sql, (err, result) => {
+    if (err) {
+      console.error('Product Fetch Error:', err);
+      return res.status(500).json({ error: 'Failed to fetch products' });
+    }
+
+    res.json(result);
+  });
+});
+
+// -------------------- ADMIN PRODUCTS --------------------
+app.get('/admin/products', verifyAdmin, (req, res) => {
+  const sql = 'SELECT * FROM products ORDER BY id DESC';
+
+  db.query(sql, (err, result) => {
+    if (err) {
+      console.error('Admin Product Fetch Error:', err);
+      return res.status(500).json({ error: 'Failed to fetch admin products' });
+    }
+
+    res.json(result);
+  });
+});
+
+app.post('/admin/products', verifyAdmin, (req, res) => {
+  const {
+    name,
+    category,
+    short_tagline,
+    price,
+    variant_info,
+    review_count,
+    rating,
+    badge,
+    image,
+    description,
+    stock,
+  } = req.body;
+
+  const sql = `
+    INSERT INTO products
+    (name, category, short_tagline, price, variant_info, review_count, rating, badge, image, description, stock)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `;
+
+  const values = [
+    name || '',
+    category || '',
+    short_tagline || '',
+    Number(price) || 0,
+    variant_info || '',
+    Number(review_count) || 0,
+    Number(rating) || 0,
+    badge || '',
+    image || '',
+    description || '',
+    Number(stock) || 0,
+  ];
+
+  db.query(sql, values, (err, result) => {
+    if (err) {
+      console.error('Admin Product Add Error:', err);
+      return res.status(500).json({ error: 'Failed to add product' });
+    }
+
+    res.json({
+      success: true,
+      message: 'Product added successfully',
+      productId: result.insertId,
+    });
+  });
+});
+
+app.put('/admin/products/:id', verifyAdmin, (req, res) => {
+  const productId = req.params.id;
+  const {
+    name,
+    category,
+    short_tagline,
+    price,
+    variant_info,
+    review_count,
+    rating,
+    badge,
+    image,
+    description,
+    stock,
+  } = req.body;
+
+  const sql = `
+    UPDATE products
+    SET
+      name = ?,
+      category = ?,
+      short_tagline = ?,
+      price = ?,
+      variant_info = ?,
+      review_count = ?,
+      rating = ?,
+      badge = ?,
+      image = ?,
+      description = ?,
+      stock = ?
+    WHERE id = ?
+  `;
+
+  const values = [
+    name || '',
+    category || '',
+    short_tagline || '',
+    Number(price) || 0,
+    variant_info || '',
+    Number(review_count) || 0,
+    Number(rating) || 0,
+    badge || '',
+    image || '',
+    description || '',
+    Number(stock) || 0,
+    productId,
+  ];
+
+  db.query(sql, values, (err, result) => {
+    if (err) {
+      console.error('Admin Product Update Error:', err);
+      return res.status(500).json({ error: 'Failed to update product' });
+    }
+
+    if (result.affectedRows === 0) {
+      return res.status(404).json({ error: 'Product not found' });
+    }
+
+    res.json({
+      success: true,
+      message: 'Product updated successfully',
+    });
+  });
+});
+
+app.delete('/admin/products/:id', verifyAdmin, (req, res) => {
+  const productId = req.params.id;
+
+  const getImageSql = 'SELECT image FROM products WHERE id = ?';
+
+  db.query(getImageSql, [productId], (findErr, findResult) => {
+    if (findErr) {
+      console.error('Admin Product Find Error:', findErr);
+      return res.status(500).json({ error: 'Failed to find product' });
+    }
+
+    if (!findResult.length) {
+      return res.status(404).json({ error: 'Product not found' });
+    }
+
+    const imagePath = findResult[0].image;
+
+    const deleteSql = 'DELETE FROM products WHERE id = ?';
+
+    db.query(deleteSql, [productId], (err) => {
+      if (err) {
+        console.error('Admin Product Delete Error:', err);
+        return res.status(500).json({ error: 'Failed to delete product' });
+      }
+
+      if (imagePath && imagePath.startsWith('/uploads/')) {
+        const fullImagePath = path.join(__dirname, imagePath);
+
+        fs.unlink(fullImagePath, (unlinkErr) => {
+          if (unlinkErr) {
+            console.log('Image delete skipped:', unlinkErr.message);
+          }
+        });
+      }
+
+      res.json({
+        success: true,
+        message: 'Product deleted successfully',
+      });
+    });
+  });
+});
+
+// -------------------- SAVE ORDER --------------------
+app.post('/orders', (req, res) => {
+  const {
+    customer,
+    items,
+    totalItems,
+    subtotal,
+    shipping,
+    grandTotal,
+    userId,
+  } = req.body;
+
+  if (!customer || !items || !Array.isArray(items) || items.length === 0) {
+    return res.status(400).json({ error: 'Invalid order data' });
+  }
+
+  const orderSql = `
+    INSERT INTO orders
+    (user_id, full_name, phone, email, address, city, state, pincode, notes, total_items, subtotal, shipping, grand_total, status)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `;
+
+  const orderValues = [
+    userId || null,
+    customer.fullName,
+    customer.phone,
+    customer.email || '',
+    customer.address,
+    customer.city,
+    customer.state,
+    customer.pincode,
+    customer.notes || '',
+    totalItems,
+    subtotal,
+    shipping,
+    grandTotal,
+    'Pending',
+  ];
+
+  db.query(orderSql, orderValues, (err, orderResult) => {
+    if (err) {
+      console.error('Order Save Error:', err);
+      return res.status(500).json({ error: 'Failed to save order' });
+    }
+
+    const orderId = orderResult.insertId;
+
+    const itemValues = items.map((item) => [
+      orderId,
+      item.id,
+      item.name,
+      item.price,
+      item.quantity,
+      item.price * item.quantity,
+    ]);
+
+    const itemsSql = `
+      INSERT INTO order_items
+      (order_id, product_id, product_name, price, quantity, line_total)
+      VALUES ?
+    `;
+
+    db.query(itemsSql, [itemValues], (itemErr) => {
+      if (itemErr) {
+        console.error('Order Items Save Error:', itemErr);
+        return res.status(500).json({ error: 'Failed to save order items' });
+      }
+
+      res.json({
+        success: true,
+        message: 'Order placed successfully',
+        orderId,
+        userId: userId || null,
+      });
+    });
+  });
+});
+
+// -------------------- ADMIN ORDERS --------------------
+app.get('/admin/orders', verifyAdmin, (req, res) => {
+  const sql = `
+    SELECT *
+    FROM orders
+    ORDER BY created_at DESC, id DESC
+  `;
+
+  db.query(sql, (err, result) => {
+    if (err) {
+      console.error('Admin Orders Fetch Error:', err);
+      return res.status(500).json({ error: 'Failed to fetch orders' });
+    }
+
+    res.json(result);
+  });
+});
+
+app.get('/admin/orders/:id', verifyAdmin, (req, res) => {
+  const orderId = req.params.id;
+
+  const orderSql = `
+    SELECT *
+    FROM orders
+    WHERE id = ?
+  `;
+
+  db.query(orderSql, [orderId], (orderErr, orderResult) => {
+    if (orderErr) {
+      console.error('Admin Single Order Fetch Error:', orderErr);
+      return res.status(500).json({ error: 'Failed to fetch order details' });
+    }
+
+    if (!orderResult.length) {
+      return res.status(404).json({ error: 'Order not found' });
+    }
+
+    const itemsSql = `
+      SELECT *
+      FROM order_items
+      WHERE order_id = ?
+      ORDER BY id ASC
+    `;
+
+    db.query(itemsSql, [orderId], (itemsErr, itemsResult) => {
+      if (itemsErr) {
+        console.error('Admin Order Items Fetch Error:', itemsErr);
+        return res.status(500).json({ error: 'Failed to fetch order items' });
+      }
+
+      res.json({
+        order: orderResult[0],
+        items: itemsResult,
+      });
+    });
+  });
+});
+
+app.put('/admin/orders/:id/status', verifyAdmin, (req, res) => {
+  const orderId = req.params.id;
+  const { status } = req.body;
+
+  const allowedStatuses = ['Pending', 'Confirmed', 'Packed', 'Shipped', 'Delivered', 'Cancelled'];
+
+  if (!allowedStatuses.includes(status)) {
+    return res.status(400).json({ error: 'Invalid order status' });
+  }
+
+  const sql = `
+    UPDATE orders
+    SET status = ?
+    WHERE id = ?
+  `;
+
+  db.query(sql, [status, orderId], (err, result) => {
+    if (err) {
+      console.error('Order Status Update Error:', err);
+      return res.status(500).json({ error: 'Failed to update order status' });
+    }
+
+    if (result.affectedRows === 0) {
+      return res.status(404).json({ error: 'Order not found' });
+    }
+
+    res.json({
+      success: true,
+      message: 'Order status updated successfully',
+    });
+  });
+});
+// -------------------- MEMBERSHIPS --------------------
+app.post('/memberships', (req, res) => {
+  const {
+    customer_id,
+    plan_id,
+    plan_name,
+    amount,
+    total,
+    validity,
+    customer_name,
+    customer_email,
+    customer_phone,
+    city,
+    state,
+    payment_method,
+    notes,
+  } = req.body;
+
+  if (!plan_id || !plan_name || !customer_name || !customer_email || !customer_phone) {
+    return res.status(400).json({
+      error: 'Plan and customer details are required',
+    });
+  }
+
+  const sql = `
+    INSERT INTO memberships
+    (
+      customer_id,
+      plan_id,
+      plan_name,
+      amount,
+      total,
+      validity,
+      status,
+      customer_name,
+      customer_email,
+      customer_phone,
+      city,
+      state,
+      payment_method,
+      notes
+    )
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `;
+
+  const values = [
+    customer_id || null,
+    plan_id,
+    plan_name,
+    Number(amount || 0),
+    Number(total || 0),
+    validity || '1 Year',
+    'Pending',
+    customer_name,
+    customer_email,
+    customer_phone,
+    city || '',
+    state || '',
+    payment_method || 'manual',
+    notes || '',
+  ];
+
+  db.query(sql, values, (err, result) => {
+    if (err) {
+      console.error('Create Membership Error:', err);
+      return res.status(500).json({
+        error: 'Failed to submit membership request',
+        details: err.message,
+      });
+    }
+
+    res.json({
+      success: true,
+      message: 'Membership request submitted successfully',
+      membershipId: result.insertId,
+    });
+  });
+});
+
+app.get('/memberships/customer/:email', (req, res) => {
+  const { email } = req.params;
+
+  const sql = `
+    SELECT *
+    FROM memberships
+    WHERE customer_email = ?
+    ORDER BY id DESC
+  `;
+
+  db.query(sql, [email], (err, result) => {
+    if (err) {
+      console.error('Customer Membership Fetch Error:', err);
+      return res.status(500).json({ error: 'Failed to fetch memberships' });
+    }
+
+    res.json(result);
+  });
+});
+
+app.get('/admin/memberships', verifyAdmin, (req, res) => {
+  const sql = `
+    SELECT *
+    FROM memberships
+    ORDER BY id DESC
+  `;
+
+  db.query(sql, (err, result) => {
+    if (err) {
+      console.error('Admin Membership Fetch Error:', err);
+      return res.status(500).json({ error: 'Failed to fetch memberships' });
+    }
+
+    res.json(result);
+  });
+});
+
+app.put('/admin/memberships/:id/status', verifyAdmin, (req, res) => {
+  const membershipId = req.params.id;
+  const { status } = req.body;
+
+  const allowedStatuses = ['Pending', 'Active', 'Rejected', 'Expired'];
+
+  if (!allowedStatuses.includes(status)) {
+    return res.status(400).json({ error: 'Invalid membership status' });
+  }
+
+  let startDate = null;
+  let expiryDate = null;
+
+  if (status === 'Active') {
+    startDate = new Date();
+
+    expiryDate = new Date();
+    expiryDate.setFullYear(expiryDate.getFullYear() + 1);
+  }
+
+  const sql = `
+    UPDATE memberships
+    SET status = ?, start_date = ?, expiry_date = ?
+    WHERE id = ?
+  `;
+
+  db.query(sql, [status, startDate, expiryDate, membershipId], (err, result) => {
+    if (err) {
+      console.error('Membership Status Update Error:', err);
+      return res.status(500).json({ error: 'Failed to update membership status' });
+    }
+
+    if (result.affectedRows === 0) {
+      return res.status(404).json({ error: 'Membership not found' });
+    }
+
+    res.json({
+      success: true,
+      message: 'Membership status updated successfully',
+    });
+  });
+});
+
+
+// -------------------- WATCH & SHOP VIDEOS --------------------
+app.get('/watch-videos', (req, res) => {
+  const sql = `
+    SELECT *
+    FROM watch_videos
+    WHERE is_active = 1
+    ORDER BY sort_order ASC, id DESC
+  `;
+
+  db.query(sql, (err, result) => {
+    if (err) {
+      console.error('Watch Videos Fetch Error:', err);
+      return res.status(500).json({ error: 'Failed to fetch watch videos' });
+    }
+
+    res.json(result);
+  });
+});
+
+app.get('/admin/watch-videos', verifyAdmin, (req, res) => {
+  const sql = `
+    SELECT *
+    FROM watch_videos
+    ORDER BY sort_order ASC, id DESC
+  `;
+
+  db.query(sql, (err, result) => {
+    if (err) {
+      console.error('Admin Watch Videos Fetch Error:', err);
+      return res.status(500).json({ error: 'Failed to fetch watch videos' });
+    }
+
+    res.json(result);
+  });
+});
+
+app.post('/admin/watch-videos', verifyAdmin, (req, res) => {
+  const {
+    title,
+    subtitle,
+    video_url,
+    thumbnail_url,
+    product_id,
+    product_name,
+    product_price,
+    product_image,
+    product_link,
+    sort_order,
+    is_active,
+  } = req.body;
+
+  if (!title || !video_url) {
+    return res.status(400).json({ error: 'Video title and video URL are required' });
+  }
+
+  const sql = `
+    INSERT INTO watch_videos
+    (title, subtitle, video_url, thumbnail_url, product_id, product_name, product_price, product_image, product_link, sort_order, is_active)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `;
+
+  const values = [
+    title,
+    subtitle || '',
+    video_url,
+    thumbnail_url || '',
+    product_id || null,
+    product_name || '',
+    Number(product_price || 0),
+    product_image || '',
+    product_link || '',
+    Number(sort_order || 0),
+    is_active === false || is_active === 0 ? 0 : 1,
+  ];
+
+  db.query(sql, values, (err, result) => {
+    if (err) {
+      console.error('Admin Watch Video Add Error:', err);
+      return res.status(500).json({ error: 'Failed to add watch video' });
+    }
+
+    res.json({
+      success: true,
+      message: 'Watch video added successfully',
+      videoId: result.insertId,
+    });
+  });
+});
+
+app.put('/admin/watch-videos/:id', verifyAdmin, (req, res) => {
+  const videoId = req.params.id;
+  const {
+    title,
+    subtitle,
+    video_url,
+    thumbnail_url,
+    product_id,
+    product_name,
+    product_price,
+    product_image,
+    product_link,
+    sort_order,
+    is_active,
+  } = req.body;
+
+  if (!title || !video_url) {
+    return res.status(400).json({ error: 'Video title and video URL are required' });
+  }
+
+  const sql = `
+    UPDATE watch_videos
+    SET
+      title = ?,
+      subtitle = ?,
+      video_url = ?,
+      thumbnail_url = ?,
+      product_id = ?,
+      product_name = ?,
+      product_price = ?,
+      product_image = ?,
+      product_link = ?,
+      sort_order = ?,
+      is_active = ?
+    WHERE id = ?
+  `;
+
+  const values = [
+    title,
+    subtitle || '',
+    video_url,
+    thumbnail_url || '',
+    product_id || null,
+    product_name || '',
+    Number(product_price || 0),
+    product_image || '',
+    product_link || '',
+    Number(sort_order || 0),
+    is_active === false || is_active === 0 ? 0 : 1,
+    videoId,
+  ];
+
+  db.query(sql, values, (err, result) => {
+    if (err) {
+      console.error('Admin Watch Video Update Error:', err);
+      return res.status(500).json({ error: 'Failed to update watch video' });
+    }
+
+    if (result.affectedRows === 0) {
+      return res.status(404).json({ error: 'Watch video not found' });
+    }
+
+    res.json({
+      success: true,
+      message: 'Watch video updated successfully',
+    });
+  });
+});
+
+app.delete('/admin/watch-videos/:id', verifyAdmin, (req, res) => {
+  const videoId = req.params.id;
+
+  db.query('DELETE FROM watch_videos WHERE id = ?', [videoId], (err, result) => {
+    if (err) {
+      console.error('Admin Watch Video Delete Error:', err);
+      return res.status(500).json({ error: 'Failed to delete watch video' });
+    }
+
+    if (result.affectedRows === 0) {
+      return res.status(404).json({ error: 'Watch video not found' });
+    }
+
+    res.json({
+      success: true,
+      message: 'Watch video deleted successfully',
+    });
+  });
+});
+
+// -------------------- REVERSE GEO LOCATION --------------------
+app.get('/location/reverse-geocode', async (req, res) => {
+  try {
+    const { lat, lon } = req.query;
+
+    if (!lat || !lon) {
+      return res.status(400).json({ error: 'Latitude and longitude are required' });
+    }
+
+    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}`;
+
+    const response = await fetch(url, {
+      headers: {
+        'User-Agent': 'ShelkeOrganicStore/1.0',
+      },
+    });
+
+    const data = await response.json();
+
+    if (!data || !data.address) {
+      return res.status(404).json({ error: 'Address not found for this location' });
+    }
+
+    const address = data.address;
+
+    res.json({
+      success: true,
+      fullAddress: data.display_name || '',
+      addressLine:
+        [
+          address.road,
+          address.suburb,
+          address.neighbourhood,
+          address.hamlet,
+          address.village,
+        ]
+          .filter(Boolean)
+          .join(', ') || '',
+      city:
+        address.city ||
+        address.town ||
+        address.village ||
+        address.county ||
+        '',
+      state: address.state || '',
+      pincode: address.postcode || '',
+      country: address.country || '',
+    });
+  } catch (error) {
+    console.error('Reverse geocode error:', error);
+    res.status(500).json({ error: 'Failed to fetch location address' });
+  }
+});
+// -------------------- MEMBERSHIP DISCOUNT --------------------
+app.get('/customer/active-membership/:email', (req, res) => {
+  const { email } = req.params;
+
+  const sql = `
+    SELECT *
+    FROM memberships
+    WHERE customer_email = ?
+      AND status = 'Active'
+    ORDER BY id DESC
+    LIMIT 1
+  `;
+
+  db.query(sql, [email], (err, result) => {
+    if (err) {
+      console.error('Active membership fetch error:', err);
+      return res.status(500).json({ error: 'Failed to fetch membership' });
+    }
+
+    if (!result.length) {
+      return res.json({
+        hasMembership: false,
+        plan: null,
+        discountPercent: 0,
+      });
+    }
+
+    const membership = result[0];
+
+    let discountPercent = 0;
+
+    if (membership.plan_id === 'silver') discountPercent = 5;
+    if (membership.plan_id === 'gold') discountPercent = 10;
+    if (membership.plan_id === 'platinum') discountPercent = 12;
+
+    res.json({
+      hasMembership: true,
+      plan: membership,
+      discountPercent,
+    });
+  });
+});
+
+// -------------------- RAZORPAY CREATE ORDER --------------------
+app.post('/payment/create-order', async (req, res) => {
+  try {
+    const { amount, receipt } = req.body;
+
+    if (!amount || Number(amount) <= 0) {
+      return res.status(400).json({ error: 'Valid amount is required' });
+    }
+
+    const options = {
+      amount: Math.round(Number(amount) * 100),
+      currency: 'INR',
+      receipt: receipt || `receipt_${Date.now()}`,
+    };
+
+    const order = await razorpay.orders.create(options);
+
+    res.json({
+      success: true,
+      key: process.env.RAZORPAY_KEY_ID,
+      order,
+    });
+  } catch (error) {
+    console.error('Razorpay create order error:', error);
+    res.status(500).json({
+      error: 'Failed to create Razorpay order',
+      details: error.message,
+    });
+  }
+});
+
+// -------------------- RAZORPAY VERIFY PAYMENT --------------------
+app.post('/payment/verify', (req, res) => {
+  try {
+    const {
+      razorpay_order_id,
+      razorpay_payment_id,
+      razorpay_signature,
+    } = req.body;
+
+    const body = razorpay_order_id + '|' + razorpay_payment_id;
+
+    const expectedSignature = crypto
+      .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
+      .update(body.toString())
+      .digest('hex');
+
+    if (expectedSignature === razorpay_signature) {
+      return res.json({
+        success: true,
+        message: 'Payment verified successfully',
+      });
+    }
+
+    res.status(400).json({
+      success: false,
+      error: 'Payment verification failed',
+    });
+  } catch (error) {
+    console.error('Payment verify error:', error);
+    res.status(500).json({
+      error: 'Payment verification failed',
+    });
+  }
+});
+// -------------------- SERVER START --------------------
+app.listen(5000, () => {
+  console.log('Server running on port 5000 🚀');
+});
