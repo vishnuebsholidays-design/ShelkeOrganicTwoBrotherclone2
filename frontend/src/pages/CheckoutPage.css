@@ -59,6 +59,11 @@
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.03);
 }
 
+.checkout-summary {
+  position: sticky;
+  top: 14px;
+}
+
 .checkout-card-head {
   display: flex;
   align-items: center;
@@ -109,7 +114,8 @@
 }
 
 .checkout-field input,
-.checkout-field textarea {
+.checkout-field textarea,
+.checkout-coupon-row input {
   width: 100%;
   border: 1px solid #ddd5c9;
   border-radius: 9px;
@@ -117,6 +123,14 @@
   font-size: 13px;
   outline: none;
   background: #fff;
+  box-sizing: border-box;
+}
+
+.checkout-field input:focus,
+.checkout-field textarea:focus,
+.checkout-coupon-row input:focus {
+  border-color: #2f5d3a;
+  box-shadow: 0 0 0 3px rgba(47, 93, 58, 0.08);
 }
 
 .checkout-field textarea {
@@ -197,10 +211,14 @@
   white-space: nowrap;
 }
 
-.checkout-member-box {
+.checkout-member-box,
+.checkout-coupon-box {
   border-radius: 12px;
   padding: 10px;
   margin: 12px 0;
+}
+
+.checkout-member-box {
   background: linear-gradient(135deg, #fff8dc, #fff);
   border: 1px solid #e6c35c;
   color: #6c4c00;
@@ -216,6 +234,55 @@
   display: block;
   margin-top: 4px;
   font-size: 11px;
+}
+
+.checkout-coupon-box {
+  background: #f8fbf7;
+  border: 1px dashed #9fbd9f;
+}
+
+.checkout-coupon-box label {
+  display: block;
+  margin-bottom: 7px;
+  font-size: 12px;
+  font-weight: 900;
+  color: #2f5d3a;
+}
+
+.checkout-coupon-row {
+  display: grid;
+  grid-template-columns: 1fr 84px;
+  gap: 8px;
+}
+
+.checkout-coupon-row button {
+  border: none;
+  border-radius: 9px;
+  background: #2f5d3a;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.checkout-coupon-row button:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.coupon-success,
+.coupon-error {
+  margin: 7px 0 0;
+  font-size: 11px;
+  font-weight: 900;
+}
+
+.coupon-success {
+  color: #2f5d3a;
+}
+
+.coupon-error {
+  color: #b42318;
 }
 
 .checkout-row {
@@ -286,6 +353,10 @@
     grid-template-columns: 1fr;
   }
 
+  .checkout-summary {
+    position: static;
+  }
+
   .checkout-grid,
   .payment-options {
     grid-template-columns: 1fr;
@@ -298,5 +369,15 @@
   .checkout-card-head {
     flex-direction: column;
     align-items: flex-start;
+  }
+}
+
+@media (max-width: 480px) {
+  .checkout-coupon-row {
+    grid-template-columns: 1fr;
+  }
+
+  .checkout-coupon-row button {
+    min-height: 38px;
   }
 }

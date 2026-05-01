@@ -22,7 +22,8 @@ import ProtectedUserRoute from './components/ProtectedUserRoute';
 import MembershipPage from './pages/MembershipPage';
 import MembershipCheckoutPage from './pages/MembershipCheckoutPage';
 import ThankYouPage from "./pages/ThankYouPage";
-
+import AdminCouponsPage from './pages/AdminCouponsPage';
+import FarmVisitPage from './pages/FarmVisitPage';
 
 function App() {
   return (
@@ -37,6 +38,7 @@ function App() {
       <Route path="/signup" element={<SignupPage />} />
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
       <Route path="/reset-password/:token" element={<ResetPasswordPage />} />
+      <Route path="/farm/visit" element={<FarmVisitPage />} />
 
       <Route path="/membership" element={<MembershipPage />} />
       <Route path="/membership/checkout/:planId" element={<MembershipCheckoutPage />} />
@@ -116,6 +118,15 @@ function App() {
         element={
           <ProtectedAdminRoute>
             <AdminMembershipsPage />
+          </ProtectedAdminRoute>
+        }
+      />
+
+      <Route
+        path="/admin/coupons"
+        element={
+          <ProtectedAdminRoute>
+            <AdminCouponsPage />
           </ProtectedAdminRoute>
         }
       />

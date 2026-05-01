@@ -4,6 +4,7 @@ import axios from 'axios';
 import AdminLayout from '../components/AdminLayout';
 
 const API = 'http://localhost:5000';
+const PRODUCTS_PER_PAGE = 10;
 
 const emptyForm = {
   name: '',
@@ -24,40 +25,42 @@ function AdminProductsPage() {
   const [form, setForm] = useState(emptyForm);
   const [imageFile, setImageFile] = useState(null);
   const [editingId, setEditingId] = useState(null);
+  const [showForm, setShowForm] = useState(false);
   const [searchText, setSearchText] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('All');
   const [stockFilter, setStockFilter] = useState('All');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     fetchProducts();
   }, []);
 
-//   const getAdminHeaders = () => {
-//     const adminToken =
-//       localStorage.getItem('adminToken') ||
-//       localStorage.getItem('admin_token') ||
-//       localStorage.getItem('token') ||
-//       '';
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchText, categoryFilter, stockFilter]);
 
-const getAdminHeaders = () => {
-  const adminKey = localStorage.getItem('adminKey') || '';
+  const getAdminHeaders = () => {
+    const adminKey = localStorage.getItem('adminKey') || '';
 
-  return {
-    adminKey,
-    'x-admin-key': adminKey,
-    Authorization: adminKey,
+    return {
+      adminKey,
+      'x-admin-key': adminKey,
+      Authorization: adminKey,
+    };
   };
-};
-
-//     return {
-//       Authorization: adminToken ? `Bearer ${adminToken}` : '',
-//       'x-admin-token': adminToken,
-//     };
-//   };
 
   const fetchProducts = async () => {
-    const res = await axios.get(`${API}/products`);
-    setProducts(Array.isArray(res.data) ? res.data : []);
+    try {
+      setLoading(true);
+      const res = await axios.get(`${API}/products`);
+      setProducts(Array.isArray(res.data) ? res.data : []);
+    } catch (err) {
+      console.error('Product fetch error:', err);
+      alert('Failed to load products');
+    } finally {
+      setLoading(false);
+    }
   };
 
   const getImageSrc = (image) => {
@@ -100,6 +103,10 @@ const getAdminHeaders = () => {
     return list;
   }, [products, searchText, categoryFilter, stockFilter]);
 
+  const totalPages = Math.max(1, Math.ceil(filteredProducts.length / PRODUCTS_PER_PAGE));
+  const startIndex = (currentPage - 1) * PRODUCTS_PER_PAGE;
+  const paginatedProducts = filteredProducts.slice(startIndex, startIndex + PRODUCTS_PER_PAGE);
+
   const handleChange = (e) => {
     setForm((prev) => ({
       ...prev,
@@ -111,26 +118,15 @@ const getAdminHeaders = () => {
     setForm(emptyForm);
     setImageFile(null);
     setEditingId(null);
+    setShowForm(false);
   };
 
-  const buildFormData = () => {
-    const fd = new FormData();
-
-    fd.append('name', form.name);
-    fd.append('category', form.category);
-    fd.append('price', form.price);
-    fd.append('short_tagline', form.short_tagline);
-    fd.append('variant_info', form.variant_info);
-    fd.append('badge', form.badge);
-    fd.append('review_count', form.review_count || 0);
-    fd.append('rating', form.rating || '');
-    fd.append('stock', form.stock_status === 'In' ? 1 : 0);
-    fd.append('image_url', form.image_url);
-    fd.append('description', form.description);
-
-    if (imageFile) fd.append('image', imageFile);
-
-    return fd;
+  const openAddForm = () => {
+    setForm(emptyForm);
+    setImageFile(null);
+    setEditingId(null);
+    setShowForm(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleSubmit = async (e) => {
@@ -176,22 +172,20 @@ const getAdminHeaders = () => {
             },
           });
         }
+      } else if (editingId) {
+        await axios.put(`${API}/admin/products/${editingId}`, jsonPayload, {
+          headers: {
+            ...getAdminHeaders(),
+            'Content-Type': 'application/json',
+          },
+        });
       } else {
-        if (editingId) {
-          await axios.put(`${API}/admin/products/${editingId}`, jsonPayload, {
-            headers: {
-              ...getAdminHeaders(),
-              'Content-Type': 'application/json',
-            },
-          });
-        } else {
-          await axios.post(`${API}/admin/products`, jsonPayload, {
-            headers: {
-              ...getAdminHeaders(),
-              'Content-Type': 'application/json',
-            },
-          });
-        }
+        await axios.post(`${API}/admin/products`, jsonPayload, {
+          headers: {
+            ...getAdminHeaders(),
+            'Content-Type': 'application/json',
+          },
+        });
       }
 
       alert(editingId ? 'Product updated successfully' : 'Product added successfully');
@@ -205,6 +199,7 @@ const getAdminHeaders = () => {
 
   const handleEdit = (product) => {
     setEditingId(product.id);
+    setShowForm(true);
 
     setForm({
       name: product.name || '',
@@ -244,87 +239,95 @@ const getAdminHeaders = () => {
   return (
     <AdminLayout title="Product Management" subtitle="Add, edit, delete and update products.">
       <div className="admin-products-page">
+        <div className="product-top-actions">
+          <button type="button" className="product-add-new-btn" onClick={openAddForm}>
+            + Add New Product
+          </button>
+        </div>
+
         <div className="product-stats-grid">
           <div className="product-stat-card"><span>Total Products</span><strong>{totalProducts}</strong></div>
           <div className="product-stat-card"><span>In Stock</span><strong>{inStock}</strong></div>
           <div className="product-stat-card"><span>Out Of Stock</span><strong>{outStock}</strong></div>
         </div>
 
-        <form className="product-form-card" onSubmit={handleSubmit}>
-          <div className="product-form-title-row">
-            <h2>{editingId ? `Update Product #${editingId}` : 'Add New Product'}</h2>
-            {editingId && <button type="button" className="product-cancel-btn" onClick={resetForm}>Cancel</button>}
-          </div>
-
-          <div className="product-form-grid">
-            <div className="product-field">
-              <label>Product Name *</label>
-              <input name="name" value={form.name} onChange={handleChange} required />
+        {showForm && (
+          <form className="product-form-card" onSubmit={handleSubmit}>
+            <div className="product-form-title-row">
+              <h2>{editingId ? `Update Product #${editingId}` : 'Add New Product'}</h2>
+              <button type="button" className="product-cancel-btn" onClick={resetForm}>Close</button>
             </div>
 
-            <div className="product-field">
-              <label>Category *</label>
-              <input name="category" value={form.category} onChange={handleChange} required />
+            <div className="product-form-grid">
+              <div className="product-field">
+                <label>Product Name *</label>
+                <input name="name" value={form.name} onChange={handleChange} required />
+              </div>
+
+              <div className="product-field">
+                <label>Category *</label>
+                <input name="category" value={form.category} onChange={handleChange} required />
+              </div>
+
+              <div className="product-field">
+                <label>Price *</label>
+                <input name="price" type="number" value={form.price} onChange={handleChange} required />
+              </div>
+
+              <div className="product-field">
+                <label>Short Tagline</label>
+                <input name="short_tagline" value={form.short_tagline} onChange={handleChange} />
+              </div>
+
+              <div className="product-field">
+                <label>Variant Info</label>
+                <input name="variant_info" value={form.variant_info} onChange={handleChange} />
+              </div>
+
+              <div className="product-field">
+                <label>Badge</label>
+                <input name="badge" value={form.badge} onChange={handleChange} />
+              </div>
+
+              <div className="product-field">
+                <label>Review Count</label>
+                <input name="review_count" type="number" value={form.review_count} onChange={handleChange} />
+              </div>
+
+              <div className="product-field">
+                <label>Rating</label>
+                <input name="rating" value={form.rating} onChange={handleChange} />
+              </div>
+
+              <div className="product-field">
+                <label>Stock Status</label>
+                <select name="stock_status" value={form.stock_status} onChange={handleChange}>
+                  <option value="In">In Stock</option>
+                  <option value="Out">Out Of Stock</option>
+                </select>
+              </div>
+
+              <div className="product-field full">
+                <label>Upload Product Image</label>
+                <input type="file" accept="image/*" onChange={(e) => setImageFile(e.target.files[0])} />
+              </div>
+
+              <div className="product-field full">
+                <label>Image URL / Path</label>
+                <input name="image_url" value={form.image_url} onChange={handleChange} />
+              </div>
+
+              <div className="product-field full">
+                <label>Description</label>
+                <textarea name="description" value={form.description} onChange={handleChange} />
+              </div>
             </div>
 
-            <div className="product-field">
-              <label>Price *</label>
-              <input name="price" type="number" value={form.price} onChange={handleChange} required />
-            </div>
-
-            <div className="product-field">
-              <label>Short Tagline</label>
-              <input name="short_tagline" value={form.short_tagline} onChange={handleChange} />
-            </div>
-
-            <div className="product-field">
-              <label>Variant Info</label>
-              <input name="variant_info" value={form.variant_info} onChange={handleChange} />
-            </div>
-
-            <div className="product-field">
-              <label>Badge</label>
-              <input name="badge" value={form.badge} onChange={handleChange} />
-            </div>
-
-            <div className="product-field">
-              <label>Review Count</label>
-              <input name="review_count" type="number" value={form.review_count} onChange={handleChange} />
-            </div>
-
-            <div className="product-field">
-              <label>Rating</label>
-              <input name="rating" value={form.rating} onChange={handleChange} />
-            </div>
-
-            <div className="product-field">
-              <label>Stock Status</label>
-              <select name="stock_status" value={form.stock_status} onChange={handleChange}>
-                <option value="In">In Stock</option>
-                <option value="Out">Out Of Stock</option>
-              </select>
-            </div>
-
-            <div className="product-field full">
-              <label>Upload Product Image</label>
-              <input type="file" accept="image/*" onChange={(e) => setImageFile(e.target.files[0])} />
-            </div>
-
-            <div className="product-field full">
-              <label>Image URL / Path</label>
-              <input name="image_url" value={form.image_url} onChange={handleChange} />
-            </div>
-
-            <div className="product-field full">
-              <label>Description</label>
-              <textarea name="description" value={form.description} onChange={handleChange} />
-            </div>
-          </div>
-
-          <button className="product-save-btn" type="submit">
-            {editingId ? 'Update Product' : 'Add Product'}
-          </button>
-        </form>
+            <button className="product-save-btn" type="submit">
+              {editingId ? 'Update Product' : 'Add Product'}
+            </button>
+          </form>
+        )}
 
         <div className="product-filter-card">
           <input placeholder="Search product..." value={searchText} onChange={(e) => setSearchText(e.target.value)} />
@@ -343,7 +346,20 @@ const getAdminHeaders = () => {
         </div>
 
         <div className="product-list-card">
-          {filteredProducts.map((product) => {
+          <div className="product-list-head">
+            <h2>All Products</h2>
+            <span>
+              Showing {filteredProducts.length === 0 ? 0 : startIndex + 1} - {Math.min(startIndex + PRODUCTS_PER_PAGE, filteredProducts.length)} of {filteredProducts.length}
+            </span>
+          </div>
+
+          {loading ? <div className="product-empty">Loading products...</div> : null}
+
+          {!loading && paginatedProducts.length === 0 ? (
+            <div className="product-empty">No products found.</div>
+          ) : null}
+
+          {!loading && paginatedProducts.map((product) => {
             const imageSrc = getImageSrc(product.image || product.image_url);
             const isInStock = Number(product.stock || 0) > 0;
 
@@ -376,6 +392,18 @@ const getAdminHeaders = () => {
               </div>
             );
           })}
+
+          {filteredProducts.length > PRODUCTS_PER_PAGE && (
+            <div className="admin-pagination product-pagination">
+              <button type="button" disabled={currentPage === 1} onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}>
+                Previous
+              </button>
+              <span>Page {currentPage} of {totalPages}</span>
+              <button type="button" disabled={currentPage === totalPages} onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}>
+                Next
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </AdminLayout>

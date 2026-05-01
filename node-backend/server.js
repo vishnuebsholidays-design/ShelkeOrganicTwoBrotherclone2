@@ -1586,6 +1586,172 @@ app.post('/payment/verify', (req, res) => {
     });
   }
 });
+
+// -------------------- COUPONS --------------------
+app.get('/admin/coupons', verifyAdmin, (req, res) => {
+  const sql = 'SELECT * FROM coupons ORDER BY id DESC';
+
+  db.query(sql, (err, result) => {
+    if (err) {
+      console.error('Coupon fetch error:', err);
+      return res.status(500).json({ message: 'Failed to fetch coupons' });
+    }
+
+    res.json(result);
+  });
+});
+
+app.post('/admin/coupons', verifyAdmin, (req, res) => {
+  const {
+    code,
+    type,
+    value,
+    min_order,
+    max_discount,
+    category,
+    product_id,
+    expiry_date,
+  } = req.body;
+
+  if (!code || !type || !value) {
+    return res.status(400).json({ message: 'Code, type and value are required' });
+  }
+
+  const sql = `
+    INSERT INTO coupons
+    (code, type, value, min_order, max_discount, category, product_id, expiry_date, is_active)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
+  `;
+
+  db.query(
+    sql,
+    [
+      String(code).trim().toUpperCase(),
+      type,
+      Number(value || 0),
+      Number(min_order || 0),
+      Number(max_discount || 0),
+      category || null,
+      product_id || null,
+      expiry_date || null,
+    ],
+    (err, result) => {
+      if (err) {
+        console.error('Coupon create error:', err);
+        return res.status(500).json({ message: 'Coupon create failed. Code may already exist.' });
+      }
+
+      res.json({ success: true, couponId: result.insertId });
+    }
+  );
+});
+
+app.put('/admin/coupons/:id/status', verifyAdmin, (req, res) => {
+  const { is_active } = req.body;
+
+  db.query(
+    'UPDATE coupons SET is_active = ? WHERE id = ?',
+    [is_active ? 1 : 0, req.params.id],
+    (err) => {
+      if (err) {
+        console.error('Coupon status error:', err);
+        return res.status(500).json({ message: 'Status update failed' });
+      }
+
+      res.json({ success: true });
+    }
+  );
+});
+
+app.delete('/admin/coupons/:id', verifyAdmin, (req, res) => {
+  db.query('DELETE FROM coupons WHERE id = ?', [req.params.id], (err) => {
+    if (err) {
+      console.error('Coupon delete error:', err);
+      return res.status(500).json({ message: 'Delete failed' });
+    }
+
+    res.json({ success: true });
+  });
+});
+
+app.post('/apply-coupon', (req, res) => {
+  const { code, cartTotal, products = [] } = req.body;
+
+  if (!code) {
+    return res.status(400).json({ success: false, message: 'Coupon code required' });
+  }
+
+  const sql = `
+    SELECT *
+    FROM coupons
+    WHERE code = ?
+      AND is_active = 1
+      AND (expiry_date IS NULL OR expiry_date >= CURDATE())
+    LIMIT 1
+  `;
+
+  db.query(sql, [String(code).trim().toUpperCase()], (err, rows) => {
+    if (err) {
+      console.error('Apply coupon error:', err);
+      return res.status(500).json({ success: false, message: 'Coupon apply failed' });
+    }
+
+    if (!rows.length) {
+      return res.json({ success: false, message: 'Invalid or expired coupon' });
+    }
+
+    const coupon = rows[0];
+
+    if (Number(cartTotal || 0) < Number(coupon.min_order || 0)) {
+      return res.json({
+        success: false,
+        message: `Minimum order ₹${coupon.min_order} required`,
+      });
+    }
+
+    let eligibleTotal = Number(cartTotal || 0);
+
+    if (coupon.category) {
+      eligibleTotal = products
+        .filter((p) => String(p.category || '').toLowerCase() === String(coupon.category).toLowerCase())
+        .reduce((sum, p) => sum + Number(p.price || 0) * Number(p.quantity || 1), 0);
+    }
+
+    if (coupon.product_id) {
+      eligibleTotal = products
+        .filter((p) => Number(p.id) === Number(coupon.product_id))
+        .reduce((sum, p) => sum + Number(p.price || 0) * Number(p.quantity || 1), 0);
+    }
+
+    if (eligibleTotal <= 0) {
+      return res.json({
+        success: false,
+        message: 'Coupon not applicable on selected products',
+      });
+    }
+
+    let discount = 0;
+
+    if (coupon.type === 'percentage') {
+      discount = (eligibleTotal * Number(coupon.value || 0)) / 100;
+      if (Number(coupon.max_discount || 0) > 0) {
+        discount = Math.min(discount, Number(coupon.max_discount));
+      }
+    } else {
+      discount = Number(coupon.value || 0);
+    }
+
+    discount = Math.min(Math.round(discount), eligibleTotal);
+
+    res.json({
+      success: true,
+      message: 'Coupon applied successfully',
+      couponCode: coupon.code,
+      discount,
+      finalTotal: Math.max(0, Number(cartTotal || 0) - discount),
+    });
+  });
+});
 // -------------------- SERVER START --------------------
 app.listen(5000, () => {
   console.log('Server running on port 5000 🚀');

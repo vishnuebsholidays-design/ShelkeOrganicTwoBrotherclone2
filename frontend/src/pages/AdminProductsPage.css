@@ -1,7 +1,25 @@
 .admin-products-page {
   width: 100%;
-  max-width: 980px;
+  max-width: 1080px;
   margin: 0 auto;
+}
+
+.product-top-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin: 0 0 12px;
+}
+
+.product-add-new-btn {
+  border: none;
+  border-radius: 10px;
+  background: #2f5d3a;
+  color: #fff;
+  padding: 10px 16px;
+  font-size: 13px;
+  font-weight: 900;
+  cursor: pointer;
+  box-shadow: 0 8px 18px rgba(47, 93, 58, 0.15);
 }
 
 .product-stats-grid {
@@ -45,28 +63,27 @@
   margin-bottom: 14px;
 }
 
-.product-form-title-row {
+.product-form-title-row,
+.product-list-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 12px;
   margin-bottom: 12px;
 }
 
-.product-form-title-row h2 {
+.product-form-title-row h2,
+.product-list-head h2 {
   margin: 0;
   font-size: 20px;
   font-weight: 900;
+  color: #171717;
 }
 
-.product-success {
-  background: #eef6f0;
-  color: #2f5d3a;
-  border: 1px solid #cfe8d6;
-  padding: 9px 12px;
-  border-radius: 10px;
-  margin-bottom: 12px;
-  font-size: 13px;
-  font-weight: 900;
+.product-list-head span {
+  font-size: 12px;
+  font-weight: 800;
+  color: #6b6258;
 }
 
 .product-form-grid {
@@ -92,6 +109,7 @@
 
 .product-field input,
 .product-field textarea,
+.product-field select,
 .product-filter-card input,
 .product-filter-card select {
   width: 100%;
@@ -154,7 +172,7 @@
 
 .product-row-card {
   display: grid;
-  grid-template-columns: 48px 62px 1fr 90px 80px 52px 135px;
+  grid-template-columns: 48px 62px minmax(220px, 1fr) 90px 86px 52px 138px;
   align-items: center;
   gap: 10px;
   border: 1px solid #f0e7db;
@@ -223,6 +241,7 @@
   border-radius: 999px;
   font-size: 11px;
   font-weight: 900;
+  white-space: nowrap;
 }
 
 .stock-pill.in {
@@ -250,6 +269,50 @@
   padding: 24px;
   color: #6b6258;
   font-weight: 800;
+}
+
+.admin-pagination,
+.product-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 12px 0 4px;
+}
+
+.admin-pagination button,
+.product-pagination button {
+  border: 1px solid #2f5d3a;
+  background: #fff;
+  color: #2f5d3a;
+  border-radius: 9px;
+  padding: 8px 13px;
+  font-size: 12px;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.admin-pagination button:disabled,
+.product-pagination button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.admin-pagination span,
+.product-pagination span {
+  font-size: 12px;
+  font-weight: 900;
+  color: #5f564d;
+}
+
+@media (max-width: 1050px) {
+  .admin-products-page {
+    max-width: 100%;
+  }
+
+  .product-row-card {
+    grid-template-columns: 48px 62px minmax(180px, 1fr) 80px 80px 45px 125px;
+  }
 }
 
 @media (max-width: 900px) {
