@@ -5,20 +5,83 @@ import { Link } from 'react-router-dom';
 import { useCart } from '../context/CartContext';
 import { useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
-import WatchShopSection from '../components/WatchShopSection';
 
+const API = 'http://localhost:5000';
+
+const categoryMenuItems = [
+  { label: 'Oil', icon: 'Oil', link: '/shop?category=Oil' },
+  { label: 'Rice', icon: 'Rice', link: '/shop?category=Rice' },
+  { label: 'Jaggery', icon: 'Jag', link: '/shop?category=Jaggery' },
+  { label: 'Spices', icon: 'Sp', link: '/shop?category=Spices' },
+  { label: 'Immunity', icon: 'Im', link: '/shop?category=Immunity' },
+  { label: 'Breakfast & Snacks', icon: 'Sn', link: '/shop?category=Snacks' },
+  { label: 'Grains & Pulses', icon: 'Gr', link: '/shop?category=Grains' },
+];
+
+const concernMenuItems = [
+  { label: 'Diabetes', icon: 'D', link: '/shop?concern=Diabetes' },
+  { label: 'Gut Health', icon: 'G', link: '/shop?concern=Gut Health' },
+  { label: 'Immunity', icon: 'I', link: '/shop?concern=Immunity' },
+  { label: 'Weight Loss', icon: 'W', link: '/shop?concern=Weight Loss' },
+];
+
+const farmLifePrimary = [
+  { label: 'Founders & Team', link: '/about' },
+  { label: 'Media Recognition', link: '/media' },
+  { label: 'Traceability', link: '/traceability' },
+  { label: 'Health of People & Planet', link: '/sustainability' },
+  { label: 'Team on ground', link: '/team' },
+];
+
+const farmLifeSecondary = [
+  { label: 'Farm Visit', link: '/farm-visit' },
+  { label: 'Events', link: '/events' },
+  { label: 'Quality Assurance', link: '/quality' },
+  { label: 'Testimonials', link: '/testimonials' },
+  { label: 'Our Philosophy', link: '/philosophy' },
+  { label: 'Lab Reports', link: '/lab-reports' },
+  { label: 'Our Team', link: '/team' },
+  { label: 'CSR Initiatives', link: '/csr' },
+  { label: 'Blogs', link: '/blogs' },
+  { label: 'Farmers Market', link: '/farmers-market' },
+];
+
+const customerMenuItems = [
+  { label: 'Track Order', link: '/track-order' },
+  { label: 'Contact Us', link: '/contact' },
+  { label: 'Refund & Cancellation Policy', link: '/refund-policy' },
+  { label: 'Shipping & Delivery Policy', link: '/shipping-policy' },
+];
+
+
+/**
+ * HomePage
+ *
+ * Purpose:
+ * - Complete customer home page.
+ * - Featured Products are fetched from Admin Product Management.
+ * - Featured Products show real images from backend / external image URLs.
+ * - Featured Products section is placed above Watch & Shop.
+ */
 function HomePage() {
   const { addToCart } = useCart();
+
   const [watchVideos, setWatchVideos] = useState([]);
+  const [featuredProducts, setFeaturedProducts] = useState([]);
   const [activeVideo, setActiveVideo] = useState(null);
+  const [addedId, setAddedId] = useState(null);
 
   useEffect(() => {
     fetchWatchVideos();
+    fetchFeaturedProducts();
   }, []);
 
+  /**
+   * Fetch Watch & Shop videos from backend.
+   */
   const fetchWatchVideos = async () => {
     try {
-      const response = await axios.get('http://localhost:5000/watch-videos');
+      const response = await axios.get(`${API}/watch-videos`);
       setWatchVideos(Array.isArray(response.data) ? response.data : []);
     } catch (error) {
       console.error('Watch videos fetch error:', error);
@@ -26,6 +89,40 @@ function HomePage() {
     }
   };
 
+  /**
+   * Fetch products from admin-managed products API.
+   * Only first 4 in-stock products are shown on home page.
+   */
+  const fetchFeaturedProducts = async () => {
+    try {
+      const response = await axios.get(`${API}/products`);
+      const list = Array.isArray(response.data) ? response.data : [];
+
+      setFeaturedProducts(
+        list
+          .filter((p) => Number(p.stock || 0) > 0)
+          .slice(0, 4)
+          .map((p) => ({
+            id: p.id,
+            name: p.name,
+            tagline: p.short_tagline || p.category || 'Premium quality product',
+            price: Number(p.price || 0),
+            rating: p.rating || '4.9',
+            reviews: p.review_count || p.reviews || 0,
+            badge: p.badge || 'Featured',
+            variant: p.variant_info || p.variant || 'Default',
+            image: p.image || p.image_url || p.thumbnail_url || '',
+          }))
+      );
+    } catch (error) {
+      console.error('Featured products fetch error:', error);
+      setFeaturedProducts([]);
+    }
+  };
+
+  /**
+   * Video fallback data.
+   */
   const displayVideos = useMemo(() => {
     if (watchVideos.length > 0) return watchVideos;
 
@@ -70,80 +167,28 @@ function HomePage() {
         product_price: 675,
         product_link: '/shop',
       },
-      {
-        id: 'demo-5',
-        title: 'Farm-life product demo',
-        subtitle: 'From farmers to your kitchen.',
-        video_url: 'https://www.youtube.com/embed/dQw4w9WgXcQ',
-        thumbnail_url: '',
-        product_name: 'Date Palm Jaggery',
-        product_price: 895,
-        product_link: '/shop',
-      },
     ];
   }, [watchVideos]);
 
-  const featuredProducts = [
-    {
-      id: 101,
-      name: 'A2 Desi Cow Ghee',
-      tagline: 'Traditionally made, rich aroma',
-      price: 1299,
-      oldPrice: 1499,
-      rating: 4.9,
-      reviews: 428,
-      badge: 'Best Seller',
-    },
-    {
-      id: 102,
-      name: 'Groundnut Oil',
-      tagline: 'Cold pressed, pure and natural',
-      price: 699,
-      oldPrice: 799,
-      rating: 4.8,
-      reviews: 276,
-      badge: 'Trending',
-    },
-    {
-      id: 103,
-      name: 'Wheat Atta',
-      tagline: 'Fresh chakki atta',
-      price: 399,
-      oldPrice: 449,
-      rating: 4.7,
-      reviews: 193,
-      badge: 'Must Try',
-    },
-    {
-      id: 104,
-      name: 'Jaggery Powder',
-      tagline: 'Chemical-free sweetener',
-      price: 249,
-      oldPrice: 299,
-      rating: 4.8,
-      reviews: 158,
-      badge: 'Healthy Pick',
-    },
-  ];
+  /**
+   * Add product to cart with visible button feedback.
+   */
+  const handleAddFeaturedProduct = (product) => {
+    addToCart({
+      id: product.id,
+      name: product.name,
+      price: product.price,
+      image: product.image,
+      quantity: 1,
+    });
 
-  const categories = [
-    'Ghee',
-    'Oil',
-    'Atta',
-    'Rice',
-    'Spices',
-    'Snacks',
-    'Jaggery',
-    'Gift Hampers',
-  ];
+    setAddedId(product.id);
+    setTimeout(() => setAddedId(null), 1000);
+  };
 
-  const mediaLogos = [
-    'The Better India',
-    'Economic Times',
-    'Hindustan Times',
-    'YourStory',
-    'Forbes',
-  ];
+  const categories = ['Ghee', 'Oil', 'Atta', 'Rice', 'Spices', 'Snacks', 'Jaggery', 'Gift Hampers'];
+
+  const mediaLogos = ['The Better India', 'Economic Times', 'Hindustan Times', 'YourStory', 'Forbes'];
 
   const collectionCards = [
     {
@@ -238,6 +283,33 @@ function HomePage() {
         </div>
       </section>
 
+      <section className="home-section">
+        <div className="home-container">
+          <div className="section-header">
+            <h2 className="section-title">Featured Products</h2>
+
+            <Link to="/shop" className="btn btn--outline btn--small">
+              View All
+            </Link>
+          </div>
+
+          {featuredProducts.length === 0 ? (
+            <div className="shop-empty-box">No featured products found.</div>
+          ) : (
+            <div className="product-grid">
+              {featuredProducts.map((product) => (
+                <ProductCard
+                  key={product.id}
+                  product={product}
+                  isAdded={addedId === product.id}
+                  onAdd={() => handleAddFeaturedProduct(product)}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+
       <section className="watch-shop-section">
         <div className="home-container">
           <div className="watch-shop-heading">
@@ -292,46 +364,12 @@ function HomePage() {
       <section className="home-section">
         <div className="home-container">
           <div className="section-header">
-            <h2 className="section-title">Featured Products</h2>
-
-            <Link to="/shop" className="btn btn--outline btn--small">
-              View All
-            </Link>
-          </div>
-
-          <div className="product-grid">
-            {featuredProducts.map((product) => (
-              <ProductCard
-                key={product.id}
-                product={product}
-                onAdd={() =>
-                  addToCart({
-                    id: product.id,
-                    name: product.name,
-                    price: product.price,
-                    image: '',
-                    quantity: 1,
-                  })
-                }
-              />
-            ))}
-          </div>
-        </div>
-      </section>
-
-      <section className="home-section">
-        <div className="home-container">
-          <div className="section-header">
             <h2 className="section-title">Shop Popular Categories</h2>
           </div>
 
           <div className="showcase-grid">
             {categoryShowcase.map((item) => (
-              <CategoryShowcaseCard
-                key={item.title}
-                title={item.title}
-                subtitle={item.subtitle}
-              />
+              <CategoryShowcaseCard key={item.title} title={item.title} subtitle={item.subtitle} />
             ))}
           </div>
         </div>
@@ -400,20 +438,43 @@ function HomePage() {
         </div>
       </section>
 
-      {activeVideo ? (
-        <VideoModal video={activeVideo} onClose={() => setActiveVideo(null)} />
-      ) : null}
+      {activeVideo ? <VideoModal video={activeVideo} onClose={() => setActiveVideo(null)} /> : null}
 
       <Footer />
     </div>
   );
 }
 
+/**
+ * Converts product image path into full usable image URL.
+ *
+ * Supports:
+ * - Full external URL
+ * - /uploads/image.jpg
+ * - uploads/image.jpg
+ *
+ * @param {string} url Product image path.
+ * @returns {string} Full image URL.
+ */
 function getFullImageUrl(url) {
   if (!url) return '';
-  return String(url).startsWith('http') ? url : `http://localhost:5000${url}`;
+
+  const image = String(url).trim();
+
+  if (!image) return '';
+  if (image.startsWith('http')) return image;
+  if (image.startsWith('/uploads')) return `${API}${image}`;
+  if (image.startsWith('uploads')) return `${API}/${image}`;
+
+  return image;
 }
 
+/**
+ * Converts YouTube watch/share URLs into embed URL.
+ *
+ * @param {string} url Video URL.
+ * @returns {string} Embed-ready URL.
+ */
 function getVideoEmbedUrl(url) {
   if (!url) return '';
 
@@ -432,6 +493,61 @@ function getVideoEmbedUrl(url) {
   return url;
 }
 
+/**
+ * Featured product card.
+ *
+ * Shows real product image from admin product management.
+ */
+function ProductCard({ product, onAdd, isAdded }) {
+  const imageSrc = getFullImageUrl(product.image);
+
+  return (
+    <div className="product-card">
+      <Link to={`/product/${product.id}`} className="product-card__image-wrap">
+        {imageSrc ? (
+          <img className="product-card__img" src={imageSrc} alt={product.name} />
+        ) : (
+          <div className="product-card__image" />
+        )}
+
+        {product.badge ? <span className="product-card__badge">{product.badge}</span> : null}
+
+        <span className="product-card__wishlist">♡</span>
+      </Link>
+
+      <div className="product-card__body">
+        <div className="product-card__name-price">
+          <h3 className="product-card__name">{product.name}</h3>
+          <strong className="product-card__price-new">₹{product.price}</strong>
+        </div>
+
+        <p className="product-card__tagline">{product.tagline}</p>
+
+        <div className="product-card__rating">
+          <span>★★★★★</span>
+          <b>{product.rating}</b>
+          <small>| {product.reviews} Reviews</small>
+        </div>
+
+        <select className="product-card__variant" defaultValue={product.variant || 'Default'}>
+          <option>{product.variant || 'Default'}</option>
+        </select>
+      </div>
+
+      <button
+        type="button"
+        onClick={onAdd}
+        className={`product-card__button ${isAdded ? 'is-added' : ''}`}
+      >
+        {isAdded ? 'ADDED ✓' : 'ADD TO CART'}
+      </button>
+    </div>
+  );
+}
+
+/**
+ * Watch & Shop video card.
+ */
 function WatchShopCard({ video, onPlay }) {
   const productLink = video.product_link || (video.product_id ? `/product/${video.product_id}` : '/shop');
 
@@ -463,6 +579,9 @@ function WatchShopCard({ video, onPlay }) {
   );
 }
 
+/**
+ * Video popup modal.
+ */
 function VideoModal({ video, onClose }) {
   const embedUrl = getVideoEmbedUrl(video.video_url);
   const isMp4 = embedUrl.toLowerCase().includes('.mp4');
@@ -491,6 +610,79 @@ function VideoModal({ video, onClose }) {
         </div>
       </div>
     </div>
+  );
+}
+
+
+function HomeMegaMenu() {
+  return (
+    <nav className="home-mega-nav" aria-label="Main shopping menu">
+      <div className="home-mega-nav__ticker">
+        <span>Big Savings Alert! Get 10% OFF on orders above Rs.3000 | Use code - TBOF10</span>
+        <span>Enjoy Free Shipping on order above Rs.1499 | Shop Now</span>
+        <span>So many perks await! Membership now LIVE</span>
+      </div>
+
+      <div className="home-mega-nav__bar home-container">
+        <Link to="/shop?category=Ghee" className="mega-nav-link mega-nav-link--quick">GHEE</Link>
+        <Link to="/shop?category=Atta" className="mega-nav-link mega-nav-link--quick">ATTA</Link>
+
+        <div className="mega-nav-item mega-nav-item--wide">
+          <button type="button" className="mega-nav-link">SHOP BY CATEGORY <span>⌄</span></button>
+          <div className="mega-dropdown mega-dropdown--category">
+            <div className="mega-category-grid">
+              {categoryMenuItems.map((item) => (
+                <Link key={item.label} to={item.link} className="mega-category-card">
+                  <span className="mega-category-card__icon">{item.icon}</span>
+                  <strong>{item.label}</strong>
+                </Link>
+              ))}
+            </div>
+            <Link to="/shop" className="mega-shop-all">SHOP ALL</Link>
+            <div className="mega-wave" />
+          </div>
+        </div>
+
+        <Link to="/membership" className="mega-nav-link mega-nav-link--join">JOIN <span>COLLECTIVE</span></Link>
+
+        <div className="mega-nav-item">
+          <button type="button" className="mega-nav-link">SHOP BY CONCERN <span>⌄</span></button>
+          <div className="mega-dropdown mega-dropdown--concern">
+            {concernMenuItems.map((item) => (
+              <Link key={item.label} to={item.link} className="mega-concern-link">
+                <span>{item.icon}</span>
+                <strong>{item.label}</strong>
+              </Link>
+            ))}
+            <div className="mega-wave" />
+          </div>
+        </div>
+
+        <div className="mega-nav-item mega-nav-item--farm">
+          <button type="button" className="mega-nav-link">FARM LIFE <span>⌄</span></button>
+          <div className="mega-dropdown mega-dropdown--farm">
+            <div className="mega-farm-primary">
+              {farmLifePrimary.map((item) => <Link key={item.label} to={item.link}>{item.label}</Link>)}
+            </div>
+            <div className="mega-farm-secondary">
+              {farmLifeSecondary.map((item) => <Link key={item.label} to={item.link}>{item.label}</Link>)}
+            </div>
+            <div className="mega-farm-image">Farm Life</div>
+            <div className="mega-wave" />
+          </div>
+        </div>
+
+        <div className="mega-nav-item mega-nav-item--customer">
+          <button type="button" className="mega-nav-link">CUSTOMERS <span>⌄</span></button>
+          <div className="mega-dropdown mega-dropdown--customer">
+            {customerMenuItems.map((item) => (
+              <Link key={item.label} to={item.link}>{item.label}</Link>
+            ))}
+            <div className="mega-wave" />
+          </div>
+        </div>
+      </div>
+    </nav>
   );
 }
 
@@ -551,35 +743,6 @@ function TestimonialCard({ name, text }) {
       <div className="testimonial-card__quote">“</div>
       <p className="testimonial-card__text">{text}</p>
       <h4 className="testimonial-card__name">— {name}</h4>
-    </div>
-  );
-}
-
-function ProductCard({ product, onAdd }) {
-  return (
-    <div className="product-card">
-      <div className="product-card__image-wrap">
-        <div className="product-card__image" />
-        <span className="product-card__badge">{product.badge}</span>
-      </div>
-
-      <div className="product-card__body">
-        <div className="product-card__rating">
-          ★ {product.rating} ({product.reviews})
-        </div>
-
-        <h3 className="product-card__name">{product.name}</h3>
-        <p className="product-card__tagline">{product.tagline}</p>
-
-        <div className="product-card__price-row">
-          <span className="product-card__price-new">₹{product.price}</span>
-          <span className="product-card__price-old">₹{product.oldPrice}</span>
-        </div>
-
-        <button onClick={onAdd} className="product-card__button">
-          Add to Cart
-        </button>
-      </div>
     </div>
   );
 }

@@ -20,6 +20,7 @@ function AdminLayout({ children, title = 'Admin Panel', subtitle = 'Shelke Organ
           <p>Shelke Organic Store</p>
         </div>
 
+
         <nav className="admin-nav">
           <Link className={isActive('/admin/orders') ? 'active' : ''} to="/admin/orders">
             Orders
@@ -35,6 +36,10 @@ function AdminLayout({ children, title = 'Admin Panel', subtitle = 'Shelke Organ
 
           <Link className={isActive('/admin/videos') ? 'active' : ''} to="/admin/videos">
             Watch Videos
+          </Link>
+
+          <Link className={isActive('/admin/coupons') ? 'active' : ''} to="/admin/coupons">
+            Coupons
           </Link>
         </nav>
 

@@ -1,0 +1,97 @@
+.coupon-card {
+  background: #fff;
+  border: 1px solid #eadfd2;
+  border-radius: 16px;
+  padding: 16px;
+  margin-bottom: 16px;
+  box-shadow: 0 8px 22px rgba(0,0,0,0.04);
+}
+
+.coupon-card h2 {
+  margin: 0 0 14px;
+  font-size: 20px;
+  font-weight: 900;
+}
+
+.coupon-form {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+
+.coupon-form input,
+.coupon-form select {
+  height: 42px;
+  border: 1px solid #ddd5c9;
+  border-radius: 10px;
+  padding: 0 12px;
+  font-size: 13px;
+  outline: none;
+}
+
+.coupon-form button {
+  grid-column: 1 / -1;
+  height: 44px;
+  border: none;
+  border-radius: 10px;
+  background: #2f5d3a;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.coupon-form button:disabled {
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+
+.coupon-list {
+  display: grid;
+  gap: 10px;
+}
+
+.coupon-row {
+  display: grid;
+  grid-template-columns: 1.4fr 80px 80px 120px 120px 100px 80px 80px;
+  gap: 10px;
+  align-items: center;
+  border: 1px solid #f0e7db;
+  border-radius: 12px;
+  padding: 10px;
+  font-size: 13px;
+}
+
+.coupon-row strong {
+  display: block;
+  font-weight: 900;
+  color: #2f5d3a;
+}
+
+.coupon-row span {
+  display: block;
+  font-size: 12px;
+  color: #6b6258;
+}
+
+.coupon-row button {
+  border: none;
+  border-radius: 9px;
+  padding: 9px 10px;
+  background: #2f5d3a;
+  color: #fff;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.coupon-row button.delete {
+  background: #fff0ef;
+  color: #b42318;
+}
+
+@media (max-width: 900px) {
+  .coupon-form,
+  .coupon-row {
+    grid-template-columns: 1fr;
+  }
+}

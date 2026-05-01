@@ -7,6 +7,8 @@ import Footer from '../components/Footer';
 import { useCart } from '../context/CartContext';
 import { calculateDiscount, getActiveMembership } from '../utils/membershipUtils';
 
+const API = 'http://localhost:5000';
+
 function CheckoutPage() {
   const navigate = useNavigate();
   const cart = useCart();
@@ -40,15 +42,22 @@ function CheckoutPage() {
   const [locationLoading, setLocationLoading] = useState(false);
   const [error, setError] = useState('');
 
+  const [couponCode, setCouponCode] = useState('');
+  const [couponDiscount, setCouponDiscount] = useState(0);
+  const [appliedCoupon, setAppliedCoupon] = useState(null);
+  const [couponMessage, setCouponMessage] = useState('');
+  const [couponLoading, setCouponLoading] = useState(false);
+
   const subtotal = cartItems.reduce(
     (sum, item) => sum + Number(item.price || 0) * Number(item.quantity || 1),
     0
   );
 
   const membershipDiscount = calculateDiscount(subtotal, discountPercent);
-  const discountedSubtotal = subtotal - membershipDiscount;
-  const shipping = discountedSubtotal >= 1499 || discountedSubtotal === 0 ? 0 : 99;
-  const grandTotal = discountedSubtotal + shipping;
+  const afterMembershipTotal = Math.max(0, subtotal - membershipDiscount);
+  const afterCouponTotal = Math.max(0, afterMembershipTotal - couponDiscount);
+  const shipping = afterCouponTotal >= 1499 || afterCouponTotal === 0 ? 0 : 99;
+  const grandTotal = afterCouponTotal + shipping;
   const totalItems = cartItems.reduce((sum, item) => sum + Number(item.quantity || 1), 0);
 
   useEffect(() => {
@@ -65,12 +74,19 @@ function CheckoutPage() {
     }
   }, [customerUser?.id, customerUser?.email]);
 
+  useEffect(() => {
+    if (appliedCoupon) {
+      removeCoupon(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [subtotal, membershipDiscount]);
+
   const fetchMembership = async (email) => {
     try {
       const data = await getActiveMembership(email);
 
       if (data.hasMembership) {
-        setMembership(data.membership);
+        setMembership(data.membership || data.plan);
         setDiscountPercent(data.discountPercent);
       } else {
         setMembership(null);
@@ -86,7 +102,7 @@ function CheckoutPage() {
     if (!userId) return;
 
     try {
-      const res = await axios.get(`http://localhost:5000/users/${userId}/default-address`);
+      const res = await axios.get(`${API}/users/${userId}/default-address`);
 
       if (res.data) {
         setCustomer((prev) => ({
@@ -119,11 +135,8 @@ function CheckoutPage() {
         try {
           const { latitude, longitude } = position.coords;
 
-          const res = await axios.get('http://localhost:5000/location/reverse-geocode', {
-            params: {
-              lat: latitude,
-              lon: longitude,
-            },
+          const res = await axios.get(`${API}/location/reverse-geocode`, {
+            params: { lat: latitude, lon: longitude },
           });
 
           setCustomer((prev) => ({
@@ -144,12 +157,59 @@ function CheckoutPage() {
         setLocationLoading(false);
         setError('Location permission denied. Please allow location or enter address manually.');
       },
-      {
-        enableHighAccuracy: true,
-        timeout: 15000,
-        maximumAge: 0,
-      }
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
     );
+  };
+
+  const applyCoupon = async () => {
+    const code = couponCode.trim().toUpperCase();
+
+    if (!code) {
+      setCouponMessage('Please enter coupon code.');
+      return;
+    }
+
+    try {
+      setCouponLoading(true);
+      setCouponMessage('');
+      setError('');
+
+      const res = await axios.post(`${API}/apply-coupon`, {
+        code,
+        cartTotal: afterMembershipTotal,
+        products: cartItems,
+      });
+
+      if (!res.data?.success) {
+        setAppliedCoupon(null);
+        setCouponDiscount(0);
+        setCouponMessage(res.data?.message || 'Coupon not applicable.');
+        return;
+      }
+
+      setAppliedCoupon(res.data.coupon || { code: res.data.couponCode || code });
+      setCouponDiscount(Number(res.data.discount || 0));
+      setCouponCode(code);
+      setCouponMessage(res.data.message || 'Coupon applied successfully.');
+    } catch (err) {
+      console.error('Coupon apply error:', err);
+      setAppliedCoupon(null);
+      setCouponDiscount(0);
+      setCouponMessage(err.response?.data?.message || 'Coupon apply failed.');
+    } finally {
+      setCouponLoading(false);
+    }
+  };
+
+  const removeCoupon = (showMessage = true) => {
+    setAppliedCoupon(null);
+    setCouponDiscount(0);
+    if (showMessage) {
+      setCouponCode('');
+      setCouponMessage('Coupon removed.');
+    } else {
+      setCouponMessage('');
+    }
   };
 
   const loadRazorpayScript = () =>
@@ -184,39 +244,41 @@ function CheckoutPage() {
     return true;
   };
 
- const saveOrder = async (paymentData = {}) => {
-   const payload = {
-     userId: customerUser?.id || null,
-     customer,
-     items: cartItems,
-     totalItems,
-     subtotal,
-     membershipDiscount,
-     discountPercent,
-     shipping,
-     grandTotal,
-     paymentMethod,
-     paymentStatus: paymentMethod === 'online' ? 'Paid' : 'Pending',
-     razorpayOrderId: paymentData.razorpay_order_id || '',
-     razorpayPaymentId: paymentData.razorpay_payment_id || '',
-     membershipPlan: membership?.plan_name || '',
-   };
+  const saveOrder = async (paymentData = {}) => {
+    const payload = {
+      userId: customerUser?.id || null,
+      customer,
+      items: cartItems,
+      totalItems,
+      subtotal,
+      membershipDiscount,
+      discountPercent,
+      couponCode: appliedCoupon?.code || '',
+      couponDiscount,
+      shipping,
+      grandTotal,
+      paymentMethod,
+      paymentStatus: paymentMethod === 'online' ? 'Paid' : 'Pending',
+      razorpayOrderId: paymentData.razorpay_order_id || '',
+      razorpayPaymentId: paymentData.razorpay_payment_id || '',
+      membershipPlan: membership?.plan_name || '',
+    };
 
-   const res = await axios.post('http://localhost:5000/orders', payload);
+    const res = await axios.post(`${API}/orders`, payload);
 
-   if (res.data?.success) {
-     const orderId = res.data.orderId;
+    if (res.data?.success) {
+      const orderId = res.data.orderId;
 
-     if (clearCart) {
-       clearCart();
-     }
+      if (clearCart) {
+        clearCart();
+      }
 
-     navigate(`/thank-you?orderId=${orderId}`);
-     return;
-   }
+      navigate(`/thank-you?orderId=${orderId}`);
+      return;
+    }
 
-   throw new Error('Order save failed');
- };
+    throw new Error('Order save failed');
+  };
 
   const handleOnlinePayment = async () => {
     const loaded = await loadRazorpayScript();
@@ -226,7 +288,7 @@ function CheckoutPage() {
       return;
     }
 
-    const orderRes = await axios.post('http://localhost:5000/payment/create-order', {
+    const orderRes = await axios.post(`${API}/payment/create-order`, {
       amount: grandTotal,
       receipt: `shelke_${Date.now()}`,
     });
@@ -245,18 +307,13 @@ function CheckoutPage() {
         email: customer.email,
         contact: customer.phone,
       },
-      theme: {
-        color: '#2f5d3a',
-      },
+      theme: { color: '#2f5d3a' },
       handler: async function (response) {
         try {
           setLoading(true);
           setError('');
 
-          const verifyRes = await axios.post(
-            'http://localhost:5000/payment/verify',
-            response
-          );
+          const verifyRes = await axios.post(`${API}/payment/verify`, response);
 
           if (!verifyRes.data?.success) {
             setError('Payment verification failed.');
@@ -308,7 +365,9 @@ function CheckoutPage() {
     } catch (err) {
       setError(err.response?.data?.error || 'Failed to place order.');
     } finally {
-      setLoading(false);
+      if (paymentMethod !== 'online') {
+        setLoading(false);
+      }
     }
   };
 
@@ -330,7 +389,7 @@ function CheckoutPage() {
           <div className="checkout-head">
             <p>Secure Checkout</p>
             <h1>Complete Your Order</h1>
-            <span>Membership discount and offers are applied automatically.</span>
+            <span>Membership discount and admin coupons are applied safely.</span>
           </div>
 
           {cartItems.length === 0 ? (
@@ -388,7 +447,12 @@ function CheckoutPage() {
 
                   <div className="checkout-field full">
                     <label>Order Notes</label>
-                    <textarea name="notes" value={customer.notes} onChange={handleChange} placeholder="Optional" />
+                    <textarea
+                      name="notes"
+                      value={customer.notes}
+                      onChange={handleChange}
+                      placeholder="Optional"
+                    />
                   </div>
                 </div>
 
@@ -428,19 +492,49 @@ function CheckoutPage() {
 
                 <div className="checkout-items">
                   {cartItems.map((item) => (
-                    <div className="checkout-item" key={item.id}>
-                      <span>{item.name} × {item.quantity || 1}</span>
-                      <strong>₹{(Number(item.price || 0) * Number(item.quantity || 1)).toFixed(2)}</strong>
+                    <div className="checkout-item" key={`${item.id}-${item.name}`}>
+                      <span>
+                        {item.name} × {item.quantity || 1}
+                      </span>
+                      <strong>
+                        ₹{(Number(item.price || 0) * Number(item.quantity || 1)).toFixed(2)}
+                      </strong>
                     </div>
                   ))}
                 </div>
 
                 {membership && (
                   <div className="checkout-member-box">
-                    <strong>👑 {membership.plan_name} Active</strong>
+                    <strong>{membership.plan_name} Active</strong>
                     <span>{discountPercent}% discount applied</span>
                   </div>
                 )}
+
+                <div className="checkout-coupon-box">
+                  <label>Apply Coupon</label>
+                  <div className="checkout-coupon-row">
+                    <input
+                      value={couponCode}
+                      onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
+                      placeholder="Enter coupon code"
+                      disabled={!!appliedCoupon || couponLoading}
+                    />
+                    {appliedCoupon ? (
+                      <button type="button" onClick={() => removeCoupon(true)}>
+                        Remove
+                      </button>
+                    ) : (
+                      <button type="button" onClick={applyCoupon} disabled={couponLoading}>
+                        {couponLoading ? 'Checking...' : 'Apply'}
+                      </button>
+                    )}
+                  </div>
+                  {couponMessage && (
+                    <p className={appliedCoupon ? 'coupon-success' : 'coupon-error'}>
+                      {couponMessage}
+                    </p>
+                  )}
+                </div>
 
                 <div className="checkout-row">
                   <span>Subtotal</span>
@@ -450,6 +544,11 @@ function CheckoutPage() {
                 <div className="checkout-row discount">
                   <span>Membership Discount</span>
                   <strong>- ₹{membershipDiscount.toFixed(2)}</strong>
+                </div>
+
+                <div className="checkout-row discount">
+                  <span>Coupon Discount</span>
+                  <strong>- ₹{couponDiscount.toFixed(2)}</strong>
                 </div>
 
                 <div className="checkout-row">
