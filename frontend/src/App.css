@@ -9,8 +9,9 @@ html {
 body {
   margin: 0;
   font-family: Arial, sans-serif;
-  background: #f8f5ef;
+  background: #f6f3ee;
   color: #1f1f1f;
+  overflow-x: hidden;
 }
 
 a {
@@ -24,8 +25,9 @@ a {
 }
 
 .container {
-  width: 100%;
-  max-width: 100%;
+  width: min(1200px, calc(100% - 40px));
+  max-width: 1200px;
+  margin: 0 auto;
 }
 
 .top-bar {
@@ -46,6 +48,9 @@ a {
 }
 
 .header-inner {
+  width: min(1200px, calc(100% - 40px));
+  max-width: 1200px;
+  margin: 0 auto;
   min-height: 84px;
   display: flex;
   align-items: center;
@@ -85,7 +90,9 @@ a {
 
 .hero-section {
   padding: 64px 0;
-  background: #ece1d2;
+  background: #f6f3ee;
+  width: 100%;
+  overflow: hidden;
 }
 
 .hero-grid {

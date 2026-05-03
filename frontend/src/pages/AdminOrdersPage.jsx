@@ -55,7 +55,7 @@ function AdminOrdersPage() {
 
     if (search) {
       list = list.filter((order) =>
-        [order.id, order.full_name, order.phone, order.email, order.city, order.state, order.status]
+        [order.id, order.full_name, order.phone, order.email, order.city, order.state, order.status, order.payment_method, order.payment_status, order.payment_label]
           .some((value) => String(value || '').toLowerCase().includes(search))
       );
     }
@@ -81,6 +81,8 @@ function AdminOrdersPage() {
     confirmed: orders.filter((o) => o.status === 'Confirmed').length,
     shipped: orders.filter((o) => o.status === 'Shipped').length,
     delivered: orders.filter((o) => o.status === 'Delivered').length,
+    prepaid: orders.filter((o) => o.payment_method === 'online').length,
+    cod: orders.filter((o) => !o.payment_method || o.payment_method === 'cod').length,
   }), [orders]);
 
   const updateStatus = async (orderId, status) => {
@@ -117,6 +119,8 @@ function AdminOrdersPage() {
         <Stat title="Confirmed" value={stats.confirmed} />
         <Stat title="Shipped" value={stats.shipped} />
         <Stat title="Delivered" value={stats.delivered} />
+        <Stat title="Prepaid" value={stats.prepaid} />
+        <Stat title="COD / Manual" value={stats.cod} />
       </div>
 
       <div className="admin-filter-card">
@@ -160,6 +164,7 @@ function AdminOrdersPage() {
                     <th>Contact</th>
                     <th>Location</th>
                     <th>Total</th>
+                    <th>Payment</th>
                     <th>Status</th>
                     <th>Date</th>
                     <th>Action</th>
@@ -188,6 +193,10 @@ function AdminOrdersPage() {
 
                       <td className="nowrap">
                         <strong>₹{Number(order.grand_total || 0).toFixed(2)}</strong>
+                      </td>
+
+                      <td>
+                        <PaymentBadge order={order} />
                       </td>
 
                       <td>
@@ -266,6 +275,34 @@ function AdminOrdersPage() {
         </>
       ) : null}
     </AdminLayout>
+  );
+}
+
+
+function PaymentBadge({ order }) {
+  const isOnline = order.payment_method === 'online';
+  const label = order.payment_label || (isOnline ? 'Prepaid / Razorpay' : 'COD / Manual');
+
+  return (
+    <div style={{ display: 'grid', gap: '6px' }}>
+      <span
+        style={{
+          display: 'inline-block',
+          width: 'max-content',
+          padding: '7px 12px',
+          borderRadius: '999px',
+          fontSize: '12px',
+          fontWeight: '900',
+          background: isOnline ? '#eaf8f0' : '#fff6e7',
+          color: isOnline ? '#198754' : '#b57600',
+        }}
+      >
+        {label}
+      </span>
+      <small className="table-sub-text">
+        {order.payment_status || (isOnline ? 'Paid' : 'Pending')}
+      </small>
+    </div>
   );
 }
 

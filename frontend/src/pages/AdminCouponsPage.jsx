@@ -47,6 +47,22 @@ function AdminCouponsPage() {
     setForm((prev) => ({ ...prev, [name]: value }));
   };
 
+  const formatDate = (date) => {
+    if (!date) return 'No Expiry';
+    return String(date).slice(0, 10);
+  };
+
+  const isExpired = (date) => {
+    if (!date) return false;
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    const expiry = new Date(date);
+    expiry.setHours(0, 0, 0, 0);
+
+    return expiry < today;
+  };
+
   const createCoupon = async (e) => {
     e.preventDefault();
 
@@ -63,7 +79,18 @@ function AdminCouponsPage() {
     try {
       setSaving(true);
 
-      await axios.post(`${API}/admin/coupons`, form, {
+      const payload = {
+        ...form,
+        code: form.code.trim().toUpperCase(),
+        value: Number(form.value || 0),
+        min_order: Number(form.min_order || 0),
+        max_discount: Number(form.max_discount || 0),
+        category: form.category.trim() || '',
+        product_id: form.product_id.trim() || '',
+        expiry_date: form.expiry_date || '',
+      };
+
+      await axios.post(`${API}/admin/coupons`, payload, {
         headers: { 'x-admin-key': adminKey },
       });
 
@@ -72,7 +99,7 @@ function AdminCouponsPage() {
       fetchCoupons();
     } catch (err) {
       console.error('Create coupon error:', err);
-      alert(err.response?.data?.message || 'Coupon create failed');
+      alert(err.response?.data?.message || 'Coupon create failed. Please use unique coupon code.');
     } finally {
       setSaving(false);
     }
@@ -125,10 +152,10 @@ function AdminCouponsPage() {
             <option value="flat">Flat ₹</option>
           </select>
 
-          <input name="value" value={form.value} onChange={handleChange} placeholder="Value e.g. 10" />
-          <input name="min_order" value={form.min_order} onChange={handleChange} placeholder="Min Order e.g. 499" />
-          <input name="max_discount" value={form.max_discount} onChange={handleChange} placeholder="Max Discount e.g. 100" />
-          <input name="category" value={form.category} onChange={handleChange} placeholder="Category e.g. Masala" />
+          <input name="value" type="number" value={form.value} onChange={handleChange} placeholder="Value e.g. 10" />
+          <input name="min_order" type="number" value={form.min_order} onChange={handleChange} placeholder="Min Order e.g. 499" />
+          <input name="max_discount" type="number" value={form.max_discount} onChange={handleChange} placeholder="Max Discount e.g. 100" />
+          <input name="category" value={form.category} onChange={handleChange} placeholder="Category e.g. Masala / Rice" />
           <input name="product_id" value={form.product_id} onChange={handleChange} placeholder="Product ID optional" />
           <input name="expiry_date" type="date" value={form.expiry_date} onChange={handleChange} />
 
@@ -146,29 +173,70 @@ function AdminCouponsPage() {
         ) : coupons.length === 0 ? (
           <p>No coupons created yet.</p>
         ) : (
-          <div className="coupon-list">
-            {coupons.map((c) => (
-              <div className="coupon-row" key={c.id}>
-                <div>
-                  <strong>{c.code}</strong>
-                  <span>{c.type === 'percentage' ? `${c.value}% OFF` : `₹${c.value} OFF`}</span>
-                </div>
+          <div className="coupon-table-wrap">
+            <table className="coupon-table">
+              <thead>
+                <tr>
+                  <th>Coupon Code</th>
+                  <th>Discount</th>
+                  <th>Min Order</th>
+                  <th>Max Discount</th>
+                  <th>Category</th>
+                  <th>Product</th>
+                  <th>Expiry Date</th>
+                  <th>Status</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
 
-                <div>Min ₹{c.min_order || 0}</div>
-                <div>Max ₹{c.max_discount || 0}</div>
-                <div>{c.category || 'All Categories'}</div>
-                <div>{c.product_id ? `Product #${c.product_id}` : 'All Products'}</div>
-                <div>{c.expiry_date ? String(c.expiry_date).slice(0, 10) : 'No Expiry'}</div>
+              <tbody>
+                {coupons.map((c) => {
+                  const expired = isExpired(c.expiry_date);
 
-                <button type="button" onClick={() => toggleStatus(c)}>
-                  {c.is_active ? 'Active' : 'Inactive'}
-                </button>
+                  return (
+                    <tr key={c.id}>
+                      <td>
+                        <span className="coupon-code">{c.code}</span>
+                      </td>
 
-                <button type="button" className="delete" onClick={() => deleteCoupon(c.id)}>
-                  Delete
-                </button>
-              </div>
-            ))}
+                      <td>
+                        {c.type === 'percentage'
+                          ? `${Number(c.value || 0)}% OFF`
+                          : `₹${Number(c.value || 0)} OFF`}
+                      </td>
+
+                      <td>₹{Number(c.min_order || 0)}</td>
+                      <td>₹{Number(c.max_discount || 0)}</td>
+                      <td>{c.category || 'All Categories'}</td>
+                      <td>{c.product_id ? `Product #${c.product_id}` : 'All Products'}</td>
+                      <td>{formatDate(c.expiry_date)}</td>
+
+                      <td>
+                        {expired ? (
+                          <span className="status-badge status-expired">Expired</span>
+                        ) : c.is_active ? (
+                          <span className="status-badge status-active">Active</span>
+                        ) : (
+                          <span className="status-badge status-inactive">Inactive</span>
+                        )}
+                      </td>
+
+                      <td>
+                        <div className="coupon-actions">
+                          <button type="button" onClick={() => toggleStatus(c)}>
+                            {c.is_active ? 'Disable' : 'Enable'}
+                          </button>
+
+                          <button type="button" className="delete" onClick={() => deleteCoupon(c.id)}>
+                            Delete
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         )}
       </div>

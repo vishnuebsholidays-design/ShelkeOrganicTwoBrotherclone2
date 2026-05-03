@@ -108,7 +108,7 @@ function AdminOrderDetailsPage() {
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(4, 1fr)',
+              gridTemplateColumns: 'repeat(5, 1fr)',
               gap: '16px',
               marginBottom: '24px',
             }}
@@ -117,6 +117,7 @@ function AdminOrderDetailsPage() {
             <SummaryCard title="Grand Total" value={`₹${order.grand_total}`} />
             <SummaryCard title="Total Items" value={order.total_items} />
             <SummaryCard title="Current Status" value={<StatusPill status={order.status} large />} />
+            <SummaryCard title="Payment" value={<PaymentPill order={order} large />} />
           </div>
 
           <div
@@ -179,6 +180,14 @@ function AdminOrderDetailsPage() {
                   <SummaryRow label="Subtotal" value={`₹${order.subtotal}`} />
                   <SummaryRow label="Shipping" value={`₹${order.shipping}`} />
                   <SummaryRow label="Grand Total" value={`₹${order.grand_total}`} strong />
+                  <SummaryRow label="Payment Type" value={order.payment_label || (order.payment_method === 'online' ? 'Prepaid / Razorpay' : 'COD / Manual')} />
+                  <SummaryRow label="Payment Status" value={order.payment_status || (order.payment_method === 'online' ? 'Paid' : 'Pending')} />
+                  {order.razorpay_payment_id ? (
+                    <SummaryRow label="Razorpay Payment ID" value={order.razorpay_payment_id} />
+                  ) : null}
+                  {order.razorpay_order_id ? (
+                    <SummaryRow label="Razorpay Order ID" value={order.razorpay_order_id} />
+                  ) : null}
                   <SummaryRow label="Created At" value={formatDate(order.created_at)} />
                 </div>
               </div>
@@ -301,6 +310,28 @@ function AdminOrderDetailsPage() {
         </>
       )}
     </AdminLayout>
+  );
+}
+
+
+function PaymentPill({ order, large = false }) {
+  const isOnline = order.payment_method === 'online';
+  const label = order.payment_label || (isOnline ? 'Prepaid / Razorpay' : 'COD / Manual');
+
+  return (
+    <span
+      style={{
+        display: 'inline-block',
+        padding: large ? '10px 16px' : '8px 13px',
+        borderRadius: '999px',
+        fontSize: large ? '14px' : '12px',
+        fontWeight: '900',
+        background: isOnline ? '#eaf8f0' : '#fff6e7',
+        color: isOnline ? '#198754' : '#b57600',
+      }}
+    >
+      {label}
+    </span>
   );
 }
 

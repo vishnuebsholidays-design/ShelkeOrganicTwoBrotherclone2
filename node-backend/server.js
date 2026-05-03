@@ -1102,6 +1102,9 @@ app.post('/memberships', (req, res) => {
     city,
     state,
     payment_method,
+    payment_status,
+    razorpay_order_id,
+    razorpay_payment_id,
     notes,
   } = req.body;
 
@@ -1110,6 +1113,28 @@ app.post('/memberships', (req, res) => {
       error: 'Plan and customer details are required',
     });
   }
+
+  /**
+   * Membership payment rule:
+   * - Manual payment is disabled for customers.
+   * - Only successful Razorpay payment can create an active membership.
+   * - Admin confirmation is not required after paid online membership purchase.
+   */
+  const isPaidOnline =
+    payment_method === 'online' &&
+    payment_status === 'Paid' &&
+    razorpay_order_id &&
+    razorpay_payment_id;
+
+  if (!isPaidOnline) {
+    return res.status(400).json({
+      error: 'Membership can be activated only after successful Razorpay payment',
+    });
+  }
+
+  const startDate = new Date();
+  const expiryDate = new Date();
+  expiryDate.setFullYear(expiryDate.getFullYear() + 1);
 
   const sql = `
     INSERT INTO memberships
@@ -1121,6 +1146,8 @@ app.post('/memberships', (req, res) => {
       total,
       validity,
       status,
+      start_date,
+      expiry_date,
       customer_name,
       customer_email,
       customer_phone,
@@ -1129,7 +1156,7 @@ app.post('/memberships', (req, res) => {
       payment_method,
       notes
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `;
 
   const values = [
@@ -1139,29 +1166,48 @@ app.post('/memberships', (req, res) => {
     Number(amount || 0),
     Number(total || 0),
     validity || '1 Year',
-    'Pending',
+    'Active',
+    startDate,
+    expiryDate,
     customer_name,
     customer_email,
     customer_phone,
     city || '',
     state || '',
-    payment_method || 'manual',
-    notes || '',
+    'online',
+    notes || `Razorpay Payment ID: ${razorpay_payment_id}`,
   ];
 
   db.query(sql, values, (err, result) => {
     if (err) {
-      console.error('Create Membership Error:', err);
+      console.error('Create Active Membership Error:', err);
       return res.status(500).json({
-        error: 'Failed to submit membership request',
+        error: 'Failed to activate membership',
         details: err.message,
       });
     }
 
     res.json({
       success: true,
-      message: 'Membership request submitted successfully',
+      message: 'Membership activated successfully',
       membershipId: result.insertId,
+      startDate,
+      expiryDate,
+      membership: {
+        id: result.insertId,
+        plan_id,
+        plan_name,
+        amount: Number(amount || 0),
+        total: Number(total || 0),
+        validity: validity || '1 Year',
+        status: 'Active',
+        start_date: startDate,
+        expiry_date: expiryDate,
+        customer_name,
+        customer_email,
+        customer_phone,
+        payment_method: 'online',
+      },
     });
   });
 });
@@ -1487,6 +1533,7 @@ app.get('/customer/active-membership/:email', (req, res) => {
     FROM memberships
     WHERE customer_email = ?
       AND status = 'Active'
+      AND (expiry_date IS NULL OR expiry_date >= CURDATE())
     ORDER BY id DESC
     LIMIT 1
   `;
@@ -1515,6 +1562,7 @@ app.get('/customer/active-membership/:email', (req, res) => {
 
     res.json({
       hasMembership: true,
+      membership,
       plan: membership,
       discountPercent,
     });
@@ -1681,6 +1729,26 @@ app.post('/apply-coupon', (req, res) => {
     return res.status(400).json({ success: false, message: 'Coupon code required' });
   }
 
+  const normalizeText = (value) =>
+    String(value || '')
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9]/g, '');
+
+  const getProductCategory = (product) =>
+    product.category ||
+    product.product_category ||
+    product.productCategory ||
+    product.cat ||
+    product.category_name ||
+    '';
+
+  const getProductId = (product) =>
+    product.id ||
+    product.product_id ||
+    product.productId ||
+    '';
+
   const sql = `
     SELECT *
     FROM coupons
@@ -1701,6 +1769,7 @@ app.post('/apply-coupon', (req, res) => {
     }
 
     const coupon = rows[0];
+    const safeProducts = Array.isArray(products) ? products : [];
 
     if (Number(cartTotal || 0) < Number(coupon.min_order || 0)) {
       return res.json({
@@ -1709,24 +1778,46 @@ app.post('/apply-coupon', (req, res) => {
       });
     }
 
-    let eligibleTotal = Number(cartTotal || 0);
+    let eligibleProducts = safeProducts;
 
     if (coupon.category) {
-      eligibleTotal = products
-        .filter((p) => String(p.category || '').toLowerCase() === String(coupon.category).toLowerCase())
-        .reduce((sum, p) => sum + Number(p.price || 0) * Number(p.quantity || 1), 0);
+      const couponCategory = normalizeText(coupon.category);
+
+      eligibleProducts = eligibleProducts.filter((p) => {
+        const itemCategory = normalizeText(getProductCategory(p));
+
+        if (!itemCategory) return false;
+
+        return (
+          itemCategory === couponCategory ||
+          itemCategory.includes(couponCategory) ||
+          couponCategory.includes(itemCategory)
+        );
+      });
     }
 
     if (coupon.product_id) {
-      eligibleTotal = products
-        .filter((p) => Number(p.id) === Number(coupon.product_id))
-        .reduce((sum, p) => sum + Number(p.price || 0) * Number(p.quantity || 1), 0);
+      eligibleProducts = eligibleProducts.filter((p) => {
+        const itemId = String(getProductId(p));
+        return itemId === String(coupon.product_id);
+      });
+    }
+
+    let eligibleTotal = eligibleProducts.reduce(
+      (sum, p) => sum + Number(p.price || 0) * Number(p.quantity || 1),
+      0
+    );
+
+    if (!coupon.category && !coupon.product_id) {
+      eligibleTotal = Number(cartTotal || 0);
     }
 
     if (eligibleTotal <= 0) {
       return res.json({
         success: false,
-        message: 'Coupon not applicable on selected products',
+        message: coupon.category
+          ? `Coupon valid only for ${coupon.category} category products`
+          : 'Coupon not applicable on selected products',
       });
     }
 
@@ -1734,6 +1825,7 @@ app.post('/apply-coupon', (req, res) => {
 
     if (coupon.type === 'percentage') {
       discount = (eligibleTotal * Number(coupon.value || 0)) / 100;
+
       if (Number(coupon.max_discount || 0) > 0) {
         discount = Math.min(discount, Number(coupon.max_discount));
       }
@@ -1747,7 +1839,9 @@ app.post('/apply-coupon', (req, res) => {
       success: true,
       message: 'Coupon applied successfully',
       couponCode: coupon.code,
+      coupon,
       discount,
+      eligibleTotal,
       finalTotal: Math.max(0, Number(cartTotal || 0) - discount),
     });
   });

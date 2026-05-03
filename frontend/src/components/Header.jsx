@@ -5,13 +5,15 @@ import { useCart } from '../context/CartContext';
 import logo from '../assets/logo.png';
 
 const categories = [
-  { label: 'Oil', to: '/shop?category=Oil' },
-  { label: 'Rice', to: '/shop?category=Rice' },
-  { label: 'Jaggery', to: '/shop?category=Jaggery' },
-  { label: 'Spices', to: '/shop?category=Spices' },
-  { label: 'Immunity', to: '/shop?category=Immunity' },
-  { label: 'Breakfast & Snacks', to: '/shop?category=Snacks' },
-  { label: 'Grains & Pulses', to: '/shop?category=Grains' },
+  { label: 'Ghee', to: '/shop?category=Ghee', icon: '🧈' },
+  { label: 'Oil', to: '/shop?category=Oil', icon: '🫒' },
+  { label: 'Rice', to: '/shop?category=Rice', icon: '🍚' },
+  { label: 'Atta', to: '/shop?category=Atta', icon: '🌾' },
+  { label: 'Jaggery', to: '/shop?category=Jaggery', icon: '🍯' },
+  { label: 'Spices', to: '/shop?category=Spices', icon: '🌶️' },
+  { label: 'Immunity', to: '/shop?category=Immunity', icon: '🛡️' },
+  { label: 'Breakfast & Snacks', to: '/shop?category=Snacks', icon: '🥣' },
+  { label: 'Grains & Pulses', to: '/shop?category=Grains', icon: '🌱' },
 ];
 
 const concerns = [
@@ -23,12 +25,12 @@ const concerns = [
 
 const farmLifeLinks = [
   { label: 'Farm Visit', to: '/farm/visit' },
-  { label: 'Events', to: '/farm/visit' },
-  { label: 'Quality Assurance', to: '/farm/visit' },
-  { label: 'Testimonials', to: '/farm/visit' },
-  { label: 'Our Philosophy', to: '/farm/visit' },
-  { label: 'Lab Reports', to: '/farm/visit' },
-  { label: 'Blogs', to: '/farm/visit' },
+  { label: 'Events', to: '/events' },
+  { label: 'Quality Assurance', to: '/quality-assurance' },
+  { label: 'Testimonials', to: '/testimonials' },
+  { label: 'Our Philosophy', to: '/philosophy' },
+  { label: 'Lab Reports', to: '/lab-reports' },
+  { label: 'Blogs', to: '/blogs' },
 ];
 
 const customerLinks = [
@@ -45,6 +47,8 @@ function Header() {
 
   const [accountOpen, setAccountOpen] = useState(false);
   const [activeMenu, setActiveMenu] = useState(null);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [wishlistCount, setWishlistCount] = useState(0);
   const [customerUser, setCustomerUser] = useState(
     JSON.parse(localStorage.getItem('customerUser') || 'null')
   );
@@ -72,37 +76,144 @@ function Header() {
     };
   }, []);
 
+
+  /**
+   * Updates header wishlist badge only for logged-in customers.
+   *
+   * Why used:
+   * - Guest users should not see old localStorage wishlist count.
+   * - Header badge updates immediately after wishlist add/remove.
+   */
   useEffect(() => {
+    const updateWishlistCount = () => {
+      const activeUser = JSON.parse(localStorage.getItem('customerUser') || 'null');
+
+      if (!activeUser?.email && !activeUser?.phone && !activeUser?.id) {
+        setWishlistCount(0);
+        return;
+      }
+
+      try {
+        const list = JSON.parse(localStorage.getItem('wishlistItems') || '[]');
+        setWishlistCount(Array.isArray(list) ? list.length : 0);
+      } catch {
+        setWishlistCount(0);
+      }
+    };
+
+    updateWishlistCount();
+    window.addEventListener('wishlist-updated', updateWishlistCount);
+    window.addEventListener('storage', updateWishlistCount);
+
+    return () => {
+      window.removeEventListener('wishlist-updated', updateWishlistCount);
+      window.removeEventListener('storage', updateWishlistCount);
+    };
+  }, [customerUser]);
+
+  /**
+   * Keeps membership status live in header.
+   *
+   * Why used:
+   * - After Razorpay membership payment success, membership should show Active
+   *   immediately without page refresh.
+   * - Backend remains source of truth, but localStorage gives instant UI update.
+   */
+  useEffect(() => {
+    const applyStoredMembership = () => {
+      try {
+        const storedMembership = JSON.parse(localStorage.getItem('activeMembership') || 'null');
+
+        if (storedMembership?.status === 'Active') {
+          setMembership(storedMembership);
+        }
+      } catch {
+        // Ignore corrupted localStorage.
+      }
+    };
+
+    applyStoredMembership();
     fetchMembership();
+
+    const handleMembershipUpdated = (event) => {
+      if (event?.detail?.status === 'Active') {
+        setMembership(event.detail);
+      } else {
+        applyStoredMembership();
+        fetchMembership();
+      }
+    };
+
+    window.addEventListener('membership-updated', handleMembershipUpdated);
+    window.addEventListener('storage', handleMembershipUpdated);
+
+    return () => {
+      window.removeEventListener('membership-updated', handleMembershipUpdated);
+      window.removeEventListener('storage', handleMembershipUpdated);
+    };
   }, [customerUser?.email]);
 
   const fetchMembership = async () => {
     try {
       if (!customerUser?.email) {
         setMembership(null);
+        localStorage.removeItem('activeMembership');
         return;
       }
 
       const data = await getActiveMembership(customerUser.email);
 
       if (data?.hasMembership) {
-        setMembership({
+        const activeData = {
           ...data.membership,
           discountPercent: data.discountPercent,
-        });
+          status: data.membership?.status || 'Active',
+        };
+
+        setMembership(activeData);
+        localStorage.setItem('activeMembership', JSON.stringify(activeData));
       } else {
         setMembership(null);
+        localStorage.removeItem('activeMembership');
       }
     } catch {
+      try {
+        const storedMembership = JSON.parse(localStorage.getItem('activeMembership') || 'null');
+        if (storedMembership?.status === 'Active') {
+          setMembership(storedMembership);
+          return;
+        }
+      } catch {
+        // Ignore corrupted localStorage.
+      }
       setMembership(null);
     }
   };
 
   const handleLogout = () => {
     localStorage.removeItem('customerUser');
+    localStorage.removeItem('activeMembership');
     setCustomerUser(null);
+    setMembership(null);
+    setWishlistCount(0);
     setAccountOpen(false);
+    setMobileMenuOpen(false);
+    window.dispatchEvent(new Event('wishlist-updated'));
     navigate('/login');
+  };
+
+  /**
+   * Opens wishlist only after customer login.
+   */
+  const handleWishlistClick = (event) => {
+    if (!customerUser?.email && !customerUser?.phone && !customerUser?.id) {
+      event.preventDefault();
+      setMobileMenuOpen(false);
+      navigate('/login');
+      return;
+    }
+
+    closeMenus();
   };
 
   const handleSearch = (e) => {
@@ -113,6 +224,16 @@ function Header() {
     if (category !== 'All Categories') params.set('category', category);
 
     navigate(`/shop${params.toString() ? `?${params.toString()}` : ''}`);
+    setMobileMenuOpen(false);
+  };
+
+  const toggleMenu = (menuName) => {
+    setActiveMenu((current) => (current === menuName ? null : menuName));
+  };
+
+  const closeMenus = () => {
+    setActiveMenu(null);
+    setMobileMenuOpen(false);
   };
 
   const planName = membership?.plan_name || membership?.plan || '';
@@ -123,12 +244,13 @@ function Header() {
     <header className={`organic-header header-${planClass}`}>
       <style>{`
         .organic-header {
-          background: #fff;
+          background: rgba(255,255,255,0.96);
+          backdrop-filter: blur(14px);
           border-bottom: 1px solid #eadfd2;
           position: sticky;
           top: 0;
           z-index: 999;
-          box-shadow: 0 8px 22px rgba(0,0,0,0.035);
+          box-shadow: 0 10px 30px rgba(31, 67, 38, 0.08);
         }
 
         .header-normal { --main:#245633; --accent:#d4af37; --pill:#fff8db; }
@@ -168,19 +290,43 @@ function Header() {
 
         .header-top-row {
           display: grid;
-          grid-template-columns: 440px 1fr auto;
+          grid-template-columns: 280px minmax(430px, 560px) auto;
           align-items: center;
-          gap: 24px;
+          gap: 28px;
           padding-bottom: 12px;
+        }
+
+        .mobile-menu-btn {
+          display: none;
+          width: 39px;
+          height: 39px;
+          border: 0;
+          background: #f6f3ee;
+          color: var(--main);
+          border-radius: 50%;
+          font-size: 22px;
+          font-weight: 900;
+          cursor: pointer;
         }
 
         .header-search {
           display: grid;
-          grid-template-columns: 1fr 165px 46px;
-          height: 38px;
+          grid-template-columns: 1fr 170px 50px;
+          height: 42px;
           border: 1px solid #e3ded6;
           background: #f7f5f1;
           overflow: hidden;
+          justify-self: center;
+          width: 100%;
+          max-width: 560px;
+          border-radius: 2px;
+          transition: 0.25s ease;
+        }
+
+        .header-search:focus-within {
+          border-color: var(--main);
+          box-shadow: 0 10px 25px rgba(36, 86, 51, 0.12);
+          background: #fff;
         }
 
         .header-search input,
@@ -189,7 +335,7 @@ function Header() {
           outline: 0;
           background: transparent;
           padding: 0 12px;
-          font-size: 13px;
+          font-size: 14px;
           color: #5f5a53;
         }
 
@@ -205,13 +351,20 @@ function Header() {
           font-size: 16px;
           font-weight: 900;
           cursor: pointer;
+          transition: 0.22s ease;
+        }
+
+        .header-search button:hover {
+          filter: brightness(0.95);
+          transform: scale(1.04);
         }
 
         .brand-center {
-          text-align: center;
+          text-align: left;
           display: flex;
-          justify-content: center;
+          justify-content: flex-start;
           align-items: center;
+          gap: 10px;
         }
 
         .brand-logo {
@@ -219,6 +372,12 @@ function Header() {
           align-items: center;
           justify-content: center;
           text-decoration: none;
+          transition: 0.22s ease;
+        }
+
+        .brand-logo:hover {
+          transform: translateY(-2px);
+          filter: drop-shadow(0 8px 12px rgba(36, 86, 51, 0.18));
         }
 
         .brand-logo-img {
@@ -233,7 +392,7 @@ function Header() {
           display: flex;
           align-items: center;
           justify-content: flex-end;
-          gap: 18px;
+          gap: 14px;
           color: #6b6258;
           font-size: 13px;
         }
@@ -258,7 +417,8 @@ function Header() {
 
         .account-icon-btn:hover {
           background: #f6f3ee;
-          transform: translateY(-1px);
+          transform: translateY(-2px);
+          box-shadow: 0 8px 18px rgba(36,86,51,0.12);
         }
 
         .account-icon-svg {
@@ -275,27 +435,49 @@ function Header() {
           color: var(--main);
           text-decoration: none;
           border-radius: 50%;
+          transition: 0.18s ease;
         }
 
         .login-link-icon:hover {
           background: #f6f3ee;
+          transform: translateY(-2px);
+          box-shadow: 0 8px 18px rgba(36,86,51,0.12);
         }
 
+        .header-icon-link,
         .cart-top-link {
+          width: 39px;
+          height: 39px;
           text-decoration: none;
-          color: #4d4944;
-          display: flex;
-          align-items: center;
-          gap: 7px;
-          font-weight: 900;
+          color: var(--main);
+          display: grid;
+          place-items: center;
+          border-radius: 50%;
           position: relative;
+          transition: 0.18s ease;
+        }
+
+        .header-icon-link:hover,
+        .cart-top-link:hover {
+          background: #f6f3ee;
+          transform: translateY(-2px);
+          box-shadow: 0 8px 18px rgba(36,86,51,0.12);
+        }
+
+        .header-svg-icon {
+          width: 28px;
+          height: 28px;
+          display: block;
         }
 
         .cart-icon {
-          font-size: 22px;
+          font-size: 26px;
+          line-height: 1;
+          display: block;
         }
 
-        .cart-count-badge {
+        .cart-count-badge,
+        .wishlist-count-badge {
           min-width: 18px;
           height: 18px;
           padding: 0 5px;
@@ -306,8 +488,16 @@ function Header() {
           place-items: center;
           font-size: 11px;
           font-weight: 900;
-          margin-left: -6px;
-          margin-top: -12px;
+          position: absolute;
+          top: 1px;
+          right: -2px;
+          margin: 0;
+          box-shadow: 0 6px 14px rgba(0,0,0,0.18);
+        }
+
+        .wishlist-count-badge {
+          background: #d4af37;
+          color: #171717;
         }
 
         .header-bottom-row {
@@ -343,6 +533,7 @@ function Header() {
           cursor: pointer;
           font-family: inherit;
           white-space: nowrap;
+          transition: 0.2s ease;
         }
 
         .nav-link:hover,
@@ -352,13 +543,31 @@ function Header() {
           color: var(--main) !important;
         }
 
+        .nav-link:hover,
+        .nav-button:hover {
+          transform: translateY(-1px);
+        }
+
         .menu-caret {
           font-size: 10px;
           margin-left: 4px;
         }
 
-        .nav-item:hover .mega-menu {
+        .nav-item:hover .mega-menu,
+        .nav-item.is-active .mega-menu {
           display: block;
+          animation: megaDrop 0.22s ease forwards;
+        }
+
+        @keyframes megaDrop {
+          from {
+            opacity: 0;
+            transform: translateY(12px) scale(0.98);
+          }
+          to {
+            opacity: 1;
+            transform: translateY(0) scale(1);
+          }
         }
 
         .mega-menu {
@@ -368,8 +577,8 @@ function Header() {
           top: 54px;
           background: #fff;
           border: 1px solid #eadfd2;
-          border-radius: 0 0 16px 16px;
-          box-shadow: 0 16px 30px rgba(0,0,0,0.12);
+          border-radius: 0 0 20px 20px;
+          box-shadow: 0 22px 45px rgba(31, 67, 38, 0.18);
           z-index: 1000;
           overflow: hidden;
         }
@@ -380,20 +589,20 @@ function Header() {
           left: 0;
           right: 0;
           bottom: 0;
-          height: 45px;
+          height: 52px;
           background: linear-gradient(180deg, rgba(225,247,231,0), rgba(199,238,208,0.95));
           pointer-events: none;
         }
 
         .shop-menu {
-          width: min(760px, 88vw);
-          padding: 26px 28px 62px;
+          width: min(790px, 88vw);
+          padding: 28px 30px 66px;
         }
 
         .category-grid {
           display: grid;
           grid-template-columns: repeat(7, 1fr);
-          gap: 14px;
+          gap: 18px 16px;
           align-items: start;
           position: relative;
           z-index: 2;
@@ -406,20 +615,37 @@ function Header() {
           font-size: 13px;
           line-height: 1.25;
           font-weight: 900;
+          padding: 8px 5px;
+          border-radius: 16px;
+          transition: 0.22s ease;
+        }
+
+        .category-menu-link:hover {
+          background: rgba(47, 125, 78, 0.08);
+          transform: translateY(-4px);
+          box-shadow: 0 10px 22px rgba(36, 86, 51, 0.1);
         }
 
         .category-icon {
-          width: 38px;
-          height: 38px;
-          margin: 0 auto 7px;
+          width: 52px;
+          height: 52px;
+          margin: 0 auto 8px;
           border-radius: 50%;
-          background: #eef8f1;
-          border: 1px solid #d7ecde;
+          background: linear-gradient(145deg, #f8fff9, #eaf7ef);
+          border: 1px solid #d6eadc;
           display: grid;
           place-items: center;
           color: #2f7d4e;
-          font-size: 13px;
-          font-weight: 1000;
+          font-size: 23px;
+          box-shadow: 0 8px 18px rgba(36, 86, 51, 0.1);
+          transition: 0.25s ease;
+        }
+
+        .category-menu-link:hover .category-icon {
+          background: #2f7d4e;
+          color: #fff;
+          transform: scale(1.1) rotate(-3deg);
+          box-shadow: 0 12px 24px rgba(47, 125, 78, 0.25);
         }
 
         .shop-all-btn {
@@ -431,14 +657,21 @@ function Header() {
           display: inline-flex;
           align-items: center;
           justify-content: center;
-          min-width: 120px;
-          height: 35px;
-          border-radius: 8px;
+          min-width: 125px;
+          height: 38px;
+          border-radius: 10px;
           background: #2f7d4e;
           color: #fff;
           text-decoration: none;
           font-size: 12px;
           font-weight: 1000;
+          box-shadow: 0 10px 20px rgba(47, 125, 78, 0.22);
+          transition: 0.22s ease;
+        }
+
+        .shop-all-btn:hover {
+          transform: translateX(-50%) translateY(-2px);
+          box-shadow: 0 14px 26px rgba(47, 125, 78, 0.28);
         }
 
         .concern-menu,
@@ -463,13 +696,16 @@ function Header() {
           font-size: 13px;
           line-height: 1.25;
           font-weight: 900;
-          padding: 5px 6px;
-          border-radius: 7px;
+          padding: 9px 10px;
+          border-radius: 10px;
+          transition: 0.18s ease;
         }
 
         .menu-list a:hover,
         .farm-menu-list a:hover {
-          background: #f6f3ee;
+          background: #f3f8f1;
+          transform: translateX(4px);
+          box-shadow: 0 6px 14px rgba(36,86,51,0.08);
         }
 
         .farm-menu-list {
@@ -485,9 +721,10 @@ function Header() {
           background: #fff;
           border: 1px solid #eadfd2;
           border-radius: 14px;
-          box-shadow: 0 14px 35px rgba(0,0,0,0.12);
+          box-shadow: 0 16px 38px rgba(0,0,0,0.14);
           padding: 10px;
           z-index: 1100;
+          animation: megaDrop 0.2s ease forwards;
         }
 
         .user-dropdown a,
@@ -522,68 +759,43 @@ function Header() {
           font-weight: 800;
         }
 
+        .mobile-overlay {
+          display: none;
+        }
+
+        .mobile-drawer {
+          display: none;
+        }
+
         @media (max-width: 980px) {
+          .organic-header-inner {
+            padding: 10px 12px 0;
+          }
+
           .header-top-row {
-            grid-template-columns: 1fr;
-            gap: 14px;
+            display: grid;
+            grid-template-columns: 42px 132px 1fr auto;
+            grid-template-areas:
+              "menu brand search actions";
+            gap: 9px;
+            align-items: center;
+            padding-bottom: 10px;
+          }
+
+          .mobile-menu-btn {
+            display: grid;
+            place-items: center;
+            grid-area: menu;
           }
 
           .brand-center {
+            grid-area: brand;
             justify-content: flex-start;
           }
 
-          .brand-logo-img {
-            height: 48px;
-            max-width: 240px;
-          }
-
-          .header-actions {
-            justify-content: flex-start;
-            flex-wrap: wrap;
-          }
-
-          .header-bottom-row {
-            min-height: auto;
-          }
-
-          .nav-links {
-            flex-wrap: wrap;
-            height: auto;
-          }
-
-          .nav-item {
-            height: auto;
-          }
-
-          .nav-link,
-          .nav-button {
-            padding: 12px 10px;
-          }
-
-          .mega-menu {
-            top: 44px;
-          }
-
           .header-search {
-            grid-template-columns: 1fr 135px 44px;
-          }
-
-          .category-grid {
-            grid-template-columns: repeat(3, 1fr);
-          }
-        }
-
-        @media (max-width: 560px) {
-          .organic-header-inner {
-            padding: 12px 14px 0;
-          }
-
-          .brand-logo-img {
-            height: 40px;
-            max-width: 210px;
-          }
-
-          .header-search {
+            grid-area: search;
+            height: 37px;
             grid-template-columns: 1fr 44px;
           }
 
@@ -591,16 +803,202 @@ function Header() {
             display: none;
           }
 
-          .shop-menu,
-          .farm-menu,
-          .concern-menu,
-          .customers-menu {
-            width: calc(100vw - 28px);
-            padding-left: 18px;
-            padding-right: 18px;
+          .header-actions {
+            grid-area: actions;
+            justify-content: flex-end;
+            gap: 8px;
           }
 
-          .category-grid {
+          .brand-logo-img {
+            height: 36px;
+            max-width: 126px;
+          }
+
+          .header-bottom-row {
+            display: none;
+          }
+
+          .mobile-overlay {
+            display: block;
+            position: fixed;
+            inset: 0;
+            background: rgba(0,0,0,0.36);
+            z-index: 1999;
+            opacity: 0;
+            pointer-events: none;
+            transition: 0.25s ease;
+          }
+
+          .mobile-overlay.open {
+            opacity: 1;
+            pointer-events: auto;
+          }
+
+          .mobile-drawer {
+            display: block;
+            position: fixed;
+            top: 0;
+            left: 0;
+            height: 100vh;
+            width: min(86vw, 360px);
+            background: #fff;
+            z-index: 2000;
+            transform: translateX(-105%);
+            transition: transform 0.3s ease;
+            box-shadow: 18px 0 45px rgba(0,0,0,0.22);
+            overflow-y: auto;
+          }
+
+          .mobile-drawer.open {
+            transform: translateX(0);
+          }
+
+          .mobile-drawer-head {
+            min-height: 82px;
+            background: linear-gradient(135deg, var(--main), #2f7d4e);
+            color: #fff;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 16px;
+          }
+
+          .mobile-drawer-head strong {
+            font-size: 17px;
+          }
+
+          .mobile-close {
+            width: 34px;
+            height: 34px;
+            border: 0;
+            border-radius: 50%;
+            background: rgba(255,255,255,0.16);
+            color: #fff;
+            font-size: 24px;
+            cursor: pointer;
+          }
+
+          .mobile-section {
+            padding: 15px 16px;
+            border-bottom: 1px solid #f0e8df;
+          }
+
+          .mobile-section-title {
+            font-size: 12px;
+            font-weight: 1000;
+            color: #8a7d70;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            margin-bottom: 10px;
+          }
+
+          .mobile-link {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            text-decoration: none;
+            color: #263c2a;
+            font-weight: 900;
+            padding: 11px 0;
+            border-radius: 10px;
+          }
+
+          .mobile-link:hover {
+            color: var(--main);
+          }
+
+          .mobile-category-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 10px;
+          }
+
+          .mobile-category-link {
+            text-decoration: none;
+            color: #2c7a4d;
+            text-align: center;
+            background: #f7fbf6;
+            border: 1px solid #e1efe4;
+            border-radius: 14px;
+            padding: 10px 6px;
+            font-size: 12px;
+            font-weight: 900;
+          }
+
+          .mobile-category-icon {
+            display: block;
+            font-size: 22px;
+            margin-bottom: 5px;
+          }
+
+          .user-dropdown {
+            position: fixed;
+            top: 82px;
+            left: 12px;
+            right: 12px;
+            width: auto;
+            max-width: none;
+          }
+        }
+
+        @media (max-width: 560px) {
+          .offer-marquee {
+            height: 28px;
+            font-size: 11px;
+          }
+
+          .organic-header-inner {
+            padding: 9px 10px 0;
+          }
+
+          .header-top-row {
+            grid-template-columns: 38px 112px 1fr auto;
+            gap: 7px;
+          }
+
+          .mobile-menu-btn {
+            width: 35px;
+            height: 35px;
+            font-size: 20px;
+          }
+
+          .brand-logo-img {
+            height: 34px;
+            max-width: 112px;
+          }
+
+          .header-search {
+            height: 36px;
+          }
+
+          .header-search input {
+            padding: 0 9px;
+            font-size: 12px;
+          }
+
+          .header-search button {
+            font-size: 14px;
+          }
+
+          .account-icon-btn,
+          .login-link-icon,
+          .header-icon-link,
+          .cart-top-link {
+            width: 33px;
+            height: 33px;
+          }
+
+          .account-icon-svg,
+          .header-svg-icon {
+            width: 23px;
+            height: 23px;
+          }
+
+          .cart-icon {
+            font-size: 22px;
+          }
+
+          .mobile-category-grid {
             grid-template-columns: repeat(2, 1fr);
           }
         }
@@ -616,8 +1014,72 @@ function Header() {
         </span>
       </div>
 
+      <div className={`mobile-overlay ${mobileMenuOpen ? 'open' : ''}`} onClick={() => setMobileMenuOpen(false)} />
+
+      <aside className={`mobile-drawer ${mobileMenuOpen ? 'open' : ''}`}>
+        <div className="mobile-drawer-head">
+          <strong>Menu</strong>
+          <button className="mobile-close" onClick={() => setMobileMenuOpen(false)}>×</button>
+        </div>
+
+        <div className="mobile-section">
+          <Link to="/" className="mobile-link" onClick={closeMenus}>Home <span>›</span></Link>
+          <Link to="/shop" className="mobile-link" onClick={closeMenus}>Shop All <span>›</span></Link>
+          <Link to="/membership" className="mobile-link" onClick={closeMenus}>Membership <span>›</span></Link>
+        </div>
+
+        <div className="mobile-section">
+          <div className="mobile-section-title">Shop By Category</div>
+          <div className="mobile-category-grid">
+            {categories.map((item) => (
+              <Link key={item.label} to={item.to} className="mobile-category-link" onClick={closeMenus}>
+                <span className="mobile-category-icon">{item.icon}</span>
+                {item.label}
+              </Link>
+            ))}
+          </div>
+        </div>
+
+        <div className="mobile-section">
+          <div className="mobile-section-title">Shop By Concern</div>
+          {concerns.map((item) => (
+            <Link key={item.label} to={item.to} className="mobile-link" onClick={closeMenus}>
+              {item.label} <span>›</span>
+            </Link>
+          ))}
+        </div>
+
+        <div className="mobile-section">
+          <div className="mobile-section-title">Farm Life</div>
+          {farmLifeLinks.map((item) => (
+            <Link key={item.label} to={item.to} className="mobile-link" onClick={closeMenus}>
+              {item.label} <span>›</span>
+            </Link>
+          ))}
+        </div>
+
+        <div className="mobile-section">
+          <div className="mobile-section-title">Customers</div>
+          {customerLinks.map((item) => (
+            <Link key={item.label} to={item.to} className="mobile-link" onClick={closeMenus}>
+              {item.label} <span>›</span>
+            </Link>
+          ))}
+        </div>
+      </aside>
+
       <div className="organic-header-inner">
         <div className="header-top-row">
+          <button className="mobile-menu-btn" onClick={() => setMobileMenuOpen(true)} aria-label="Open menu">
+            ☰
+          </button>
+
+          <div className="brand-center">
+            <Link to="/" className="brand-logo" aria-label="Shelke Organic Farms home" onClick={closeMenus}>
+              <img src={logo} alt="Shelke Organic Farms" className="brand-logo-img" />
+            </Link>
+          </div>
+
           <form className="header-search" onSubmit={handleSearch}>
             <input
               type="text"
@@ -631,6 +1093,7 @@ function Header() {
               <option>Ghee</option>
               <option>Oil</option>
               <option>Atta</option>
+              <option>Rice</option>
               <option>Spices</option>
               <option>Snacks</option>
               <option>Jaggery</option>
@@ -638,12 +1101,6 @@ function Header() {
 
             <button type="submit">🔍</button>
           </form>
-
-          <div className="brand-center">
-            <Link to="/" className="brand-logo" aria-label="Shelke Organic Farms home">
-              <img src={logo} alt="Shelke Organic Farms" className="brand-logo-img" />
-            </Link>
-          </div>
 
           <div className="header-actions">
             <div className="account-area" ref={accountRef}>
@@ -675,9 +1132,9 @@ function Header() {
                           {discount}% discount applied
                         </div>
                       )}
-                      <Link to="/account">My Account</Link>
-                      <Link to="/account/orders">My Orders</Link>
-                      <Link to="/account/addresses">Address Book</Link>
+                      <Link to="/account" onClick={() => setAccountOpen(false)}>My Account</Link>
+                      <Link to="/account/orders" onClick={() => setAccountOpen(false)}>My Orders</Link>
+                      <Link to="/account/addresses" onClick={() => setAccountOpen(false)}>Address Book</Link>
                       <button onClick={handleLogout}>Logout</button>
                     </div>
                   )}
@@ -697,10 +1154,21 @@ function Header() {
               )}
             </div>
 
-            <Link to="/cart" className="cart-top-link">
+            <Link to="/wishlist" className="header-icon-link" aria-label="Wishlist" title="Wishlist" onClick={handleWishlistClick}>
+              <svg className="header-svg-icon" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+                <path
+                  d="M16 27s-9.5-5.7-12.4-11.2C1.2 11.2 3.8 6.7 8.6 6.7c2.7 0 4.6 1.5 5.7 3.1 1.1-1.6 3-3.1 5.7-3.1 4.8 0 7.4 4.5 5 9.1C22.1 21.3 16 27 16 27Z"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              {wishlistCount > 0 && <span className="wishlist-count-badge">{wishlistCount}</span>}
+            </Link>
+
+            <Link to="/cart" className="cart-top-link" aria-label="Cart" title="Cart" onClick={closeMenus}>
               <span className="cart-icon">🛒</span>
               {totalItems > 0 && <span className="cart-count-badge">{totalItems}</span>}
-              <span>Cart</span>
             </Link>
           </div>
         </div>
@@ -708,59 +1176,83 @@ function Header() {
         <div className="header-bottom-row">
           <nav className="nav-links">
             <div className="nav-item">
-              <Link to="/" className="nav-link">Home</Link>
+              <Link to="/" className="nav-link" onClick={closeMenus}>Home</Link>
             </div>
 
-            <div className={`nav-item ${activeMenu === 'shop' ? 'is-active' : ''}`} onMouseEnter={() => setActiveMenu('shop')} onMouseLeave={() => setActiveMenu(null)}>
-              <button type="button" className="nav-button">Shop <span className="menu-caret">▼</span></button>
+            <div
+              className={`nav-item ${activeMenu === 'shop' ? 'is-active' : ''}`}
+              onMouseEnter={() => setActiveMenu('shop')}
+              onMouseLeave={() => setActiveMenu(null)}
+            >
+              <button type="button" className="nav-button" onClick={() => toggleMenu('shop')}>
+                Shop <span className="menu-caret">▼</span>
+              </button>
               <div className="mega-menu shop-menu">
                 <div className="category-grid">
                   {categories.map((item) => (
-                    <Link key={item.label} to={item.to} className="category-menu-link">
-                      <span className="category-icon">{item.label.charAt(0)}</span>
+                    <Link key={item.label} to={item.to} className="category-menu-link" onClick={closeMenus}>
+                      <span className="category-icon">{item.icon}</span>
                       {item.label}
                     </Link>
                   ))}
                 </div>
-                <Link to="/shop" className="shop-all-btn">SHOP ALL</Link>
+                <Link to="/shop" className="shop-all-btn" onClick={closeMenus}>SHOP ALL</Link>
               </div>
             </div>
 
-            <div className={`nav-item ${activeMenu === 'concern' ? 'is-active' : ''}`} onMouseEnter={() => setActiveMenu('concern')} onMouseLeave={() => setActiveMenu(null)}>
-              <button type="button" className="nav-button highlight-link">Shop By Concern <span className="menu-caret">▼</span></button>
+            <div
+              className={`nav-item ${activeMenu === 'concern' ? 'is-active' : ''}`}
+              onMouseEnter={() => setActiveMenu('concern')}
+              onMouseLeave={() => setActiveMenu(null)}
+            >
+              <button type="button" className="nav-button highlight-link" onClick={() => toggleMenu('concern')}>
+                Shop By Concern <span className="menu-caret">▼</span>
+              </button>
               <div className="mega-menu concern-menu">
                 <div className="menu-list">
                   {concerns.map((item) => (
-                    <Link key={item.label} to={item.to}>{item.label}</Link>
+                    <Link key={item.label} to={item.to} onClick={closeMenus}>{item.label}</Link>
                   ))}
                 </div>
               </div>
             </div>
 
-            <div className={`nav-item ${activeMenu === 'farm' ? 'is-active' : ''}`} onMouseEnter={() => setActiveMenu('farm')} onMouseLeave={() => setActiveMenu(null)}>
-              <button type="button" className="nav-button">Farm Life <span className="menu-caret">▼</span></button>
+            <div
+              className={`nav-item ${activeMenu === 'farm' ? 'is-active' : ''}`}
+              onMouseEnter={() => setActiveMenu('farm')}
+              onMouseLeave={() => setActiveMenu(null)}
+            >
+              <button type="button" className="nav-button" onClick={() => toggleMenu('farm')}>
+                Farm Life <span className="menu-caret">▼</span>
+              </button>
               <div className="mega-menu farm-menu">
                 <div className="farm-menu-list">
                   {farmLifeLinks.map((item) => (
-                    <Link key={item.label} to={item.to}>{item.label}</Link>
+                    <Link key={item.label} to={item.to} onClick={closeMenus}>{item.label}</Link>
                   ))}
                 </div>
               </div>
             </div>
 
-            <div className={`nav-item ${activeMenu === 'customers' ? 'is-active' : ''}`} onMouseEnter={() => setActiveMenu('customers')} onMouseLeave={() => setActiveMenu(null)}>
-              <button type="button" className="nav-button">Customers <span className="menu-caret">▼</span></button>
+            <div
+              className={`nav-item ${activeMenu === 'customers' ? 'is-active' : ''}`}
+              onMouseEnter={() => setActiveMenu('customers')}
+              onMouseLeave={() => setActiveMenu(null)}
+            >
+              <button type="button" className="nav-button" onClick={() => toggleMenu('customers')}>
+                Customers <span className="menu-caret">▼</span>
+              </button>
               <div className="mega-menu customers-menu">
                 <div className="menu-list">
                   {customerLinks.map((item) => (
-                    <Link key={item.label} to={item.to}>{item.label}</Link>
+                    <Link key={item.label} to={item.to} onClick={closeMenus}>{item.label}</Link>
                   ))}
                 </div>
               </div>
             </div>
 
             <div className="nav-item">
-              <Link to="/membership" className="nav-link">Membership</Link>
+              <Link to="/membership" className="nav-link" onClick={closeMenus}>Membership</Link>
             </div>
           </nav>
         </div>

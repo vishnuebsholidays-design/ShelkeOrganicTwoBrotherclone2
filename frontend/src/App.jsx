@@ -21,10 +21,20 @@ import ProtectedAdminRoute from './components/ProtectedAdminRoute';
 import ProtectedUserRoute from './components/ProtectedUserRoute';
 import MembershipPage from './pages/MembershipPage';
 import MembershipCheckoutPage from './pages/MembershipCheckoutPage';
-import ThankYouPage from "./pages/ThankYouPage";
+import ThankYouPage from './pages/ThankYouPage';
 import AdminCouponsPage from './pages/AdminCouponsPage';
 import FarmVisitPage from './pages/FarmVisitPage';
+import QualityAssurancePage from './pages/QualityAssurancePage';
+import BlogsPage from './pages/BlogsPage';
+import WishlistPage from './pages/WishlistPage';
 
+/**
+ * App Routes
+ *
+ * Functionality:
+ * - Keeps all existing customer/admin routes.
+ * - Adds /wishlist route so header wishlist icon opens saved products list.
+ */
 function App() {
   return (
     <Routes>
@@ -33,12 +43,15 @@ function App() {
       <Route path="/product/:id" element={<ProductDetailsPage />} />
       <Route path="/cart" element={<CartPage />} />
       <Route path="/checkout" element={<CheckoutPage />} />
+      <Route path="/wishlist" element={<WishlistPage />} />
 
       <Route path="/login" element={<LoginPage />} />
       <Route path="/signup" element={<SignupPage />} />
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
       <Route path="/reset-password/:token" element={<ResetPasswordPage />} />
       <Route path="/farm/visit" element={<FarmVisitPage />} />
+      <Route path="/quality-assurance" element={<QualityAssurancePage />} />
+      <Route path="/blogs" element={<BlogsPage />} />
 
       <Route path="/membership" element={<MembershipPage />} />
       <Route path="/membership/checkout/:planId" element={<MembershipCheckoutPage />} />
@@ -47,12 +60,9 @@ function App() {
         path="/membership/success"
         element={
           <div style={{ padding: '60px', textAlign: 'center' }}>
-            <h1>Membership Request Submitted</h1>
-            <p>
-              Your membership request has been received. Admin will activate it after
-              confirmation.
-            </p>
-            <a href="/membership">Back to Membership</a>
+            <h1>Congratulations!</h1>
+            <p>Your membership has been activated successfully after Razorpay payment.</p>
+            <a href="/account">Go to My Account</a>
           </div>
         }
       />

@@ -46,7 +46,11 @@ function LoginPage() {
 
       if (response.data?.user) {
         localStorage.setItem('customerUser', JSON.stringify(response.data.user));
-        navigate('/');
+
+        const redirectPath = localStorage.getItem('customerRedirectAfterLogin') || '/';
+        localStorage.removeItem('customerRedirectAfterLogin');
+
+        navigate(redirectPath);
         window.location.reload();
       } else {
         setError('Login failed. Please try again.');

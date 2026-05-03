@@ -1,18 +1,32 @@
 import './ShopPage.css';
 import { useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import Header from '../components/Header';
 import Footer from '../components/Footer';
 import { useCart } from '../context/CartContext';
 
 const API = 'http://localhost:5000';
+const WISHLIST_KEY = 'wishlistItems';
 
+/**
+ * ShopPage
+ *
+ * Functionality:
+ * - Loads products from admin/backend API.
+ * - Search and category filter are preserved.
+ * - Product image click opens quick-view only. It does not add product to cart.
+ * - Cart count increases only when Add To Cart button is clicked.
+ * - Wishlist button saves product in localStorage and updates Header wishlist count.
+ * - Quick-view popup is made smaller and professional.
+ */
 function ShopPage() {
   const { addToCart } = useCart();
   const location = useLocation();
+  const navigate = useNavigate();
 
   const [products, setProducts] = useState([]);
+  const [wishlistIds, setWishlistIds] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
@@ -33,8 +47,21 @@ function ShopPage() {
 
   useEffect(() => {
     fetchProducts();
+    loadWishlistIds();
+
+    const refreshWishlist = () => loadWishlistIds();
+    window.addEventListener('wishlist-updated', refreshWishlist);
+    window.addEventListener('storage', refreshWishlist);
+
+    return () => {
+      window.removeEventListener('wishlist-updated', refreshWishlist);
+      window.removeEventListener('storage', refreshWishlist);
+    };
   }, []);
 
+  /**
+   * Locks background scroll while quick-view popup is open.
+   */
   useEffect(() => {
     if (!selectedProduct) return;
 
@@ -51,6 +78,9 @@ function ShopPage() {
     };
   }, [selectedProduct]);
 
+  /**
+   * Fetch products from backend.
+   */
   const fetchProducts = async () => {
     try {
       setLoading(true);
@@ -65,6 +95,14 @@ function ShopPage() {
     } finally {
       setLoading(false);
     }
+  };
+
+  /**
+   * Loads wishlist product ids from localStorage.
+   */
+  const loadWishlistIds = () => {
+    const wishlist = getWishlistItems();
+    setWishlistIds(wishlist.map((item) => String(item.id)));
   };
 
   const categories = useMemo(() => {
@@ -98,18 +136,27 @@ function ShopPage() {
     });
   }, [products, search, category]);
 
+  /**
+   * Opens product quick-view popup.
+   */
   const openProductModal = (product) => {
     setSelectedProduct(product);
     setModalQty(1);
     setModalAdded(false);
   };
 
+  /**
+   * Closes product quick-view popup.
+   */
   const closeProductModal = () => {
     setSelectedProduct(null);
     setModalQty(1);
     setModalAdded(false);
   };
 
+  /**
+   * Adds product to cart only when Add To Cart button is clicked.
+   */
   const handleAddToCart = (product, quantity = 1) => {
     if (!product) return;
 
@@ -123,6 +170,7 @@ function ShopPage() {
       name: product.name,
       price: Number(product.price || 0),
       image: product.image || product.image_url || '',
+      category: product.category || '',
       quantity,
     });
 
@@ -133,6 +181,20 @@ function ShopPage() {
       setAddedId(null);
       setModalAdded(false);
     }, 1300);
+  };
+
+  /**
+   * Adds/removes product from wishlist.
+   */
+  const handleToggleWishlist = (product) => {
+    if (!getLoggedInCustomer()) {
+      alert('Please login to save products in your wishlist.');
+      navigate('/login');
+      return;
+    }
+
+    const nextWishlist = toggleWishlistProduct(product);
+    setWishlistIds(nextWishlist.map((item) => String(item.id)));
   };
 
   return (
@@ -191,8 +253,10 @@ function ShopPage() {
                   key={product.id}
                   product={product}
                   isAdded={addedId === product.id}
+                  isWishlisted={wishlistIds.includes(String(product.id))}
                   onOpen={() => openProductModal(product)}
                   onAdd={() => handleAddToCart(product, 1)}
+                  onWishlist={() => handleToggleWishlist(product)}
                 />
               ))}
             </div>
@@ -208,6 +272,8 @@ function ShopPage() {
           onClose={closeProductModal}
           onAdd={() => handleAddToCart(selectedProduct, modalQty)}
           added={modalAdded}
+          isWishlisted={wishlistIds.includes(String(selectedProduct.id))}
+          onWishlist={() => handleToggleWishlist(selectedProduct)}
         />
       ) : null}
 
@@ -216,13 +282,28 @@ function ShopPage() {
   );
 }
 
-function ProductCard({ product, isAdded, onOpen, onAdd }) {
+/**
+ * Product card used in shop page.
+ *
+ * Important:
+ * - Image/body click opens product popup only.
+ * - Wishlist button has stopPropagation so popup/cart will not trigger.
+ * - Add button is the only action that adds item into cart.
+ */
+function ProductCard({ product, isAdded, isWishlisted, onOpen, onAdd, onWishlist }) {
   const imageSrc = getImageSrc(product.image || product.image_url);
   const outOfStock = Number(product.stock || 0) <= 0;
 
   const stopAndAdd = (event) => {
+    event.preventDefault();
     event.stopPropagation();
     onAdd();
+  };
+
+  const stopAndWishlist = (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    onWishlist();
   };
 
   return (
@@ -235,7 +316,16 @@ function ProductCard({ product, isAdded, onOpen, onAdd }) {
         )}
 
         {product.badge ? <span className="product-badge">{product.badge}</span> : null}
-        <span className="wishlist-btn" aria-label="Wishlist">♡</span>
+
+        <button
+          type="button"
+          className={`wishlist-btn ${isWishlisted ? 'active' : ''}`}
+          aria-label={isWishlisted ? 'Remove from wishlist' : 'Add to wishlist'}
+          onClick={stopAndWishlist}
+        >
+          {isWishlisted ? '♥' : '♡'}
+        </button>
+
         {outOfStock ? <span className="stock-overlay">Out of Stock</span> : null}
       </button>
 
@@ -277,9 +367,27 @@ function ProductCard({ product, isAdded, onOpen, onAdd }) {
   );
 }
 
-function ProductQuickViewModal({ product, quantity, setQuantity, onClose, onAdd, added }) {
+/**
+ * Smaller professional quick-view modal.
+ */
+function ProductQuickViewModal({
+  product,
+  quantity,
+  setQuantity,
+  onClose,
+  onAdd,
+  added,
+  isWishlisted,
+  onWishlist,
+}) {
   const imageSrc = getImageSrc(product.image || product.image_url);
   const outOfStock = Number(product.stock || 0) <= 0;
+
+  const handleWishlist = (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    onWishlist();
+  };
 
   return (
     <div className="quick-view-overlay" onMouseDown={onClose}>
@@ -299,9 +407,19 @@ function ProductQuickViewModal({ product, quantity, setQuantity, onClose, onAdd,
         </div>
 
         <div className="quick-view-content">
-          <span className={`quick-badge ${outOfStock ? 'danger' : ''}`}>
-            {outOfStock ? 'Out of Stock' : product.badge || 'Featured'}
-          </span>
+          <div className="quick-top-row">
+            <span className={`quick-badge ${outOfStock ? 'danger' : ''}`}>
+              {outOfStock ? 'Out of Stock' : product.badge || 'Featured'}
+            </span>
+
+            <button
+              type="button"
+              className={`quick-wishlist-btn ${isWishlisted ? 'active' : ''}`}
+              onClick={handleWishlist}
+            >
+              {isWishlisted ? '♥ Wishlisted' : '♡ Wishlist'}
+            </button>
+          </div>
 
           <h2>{product.name}</h2>
           <p className="quick-tagline">
@@ -369,6 +487,9 @@ function ProductQuickViewModal({ product, quantity, setQuantity, onClose, onAdd,
   );
 }
 
+/**
+ * Converts image path into browser-ready image URL.
+ */
 function getImageSrc(image) {
   if (!image) return '';
 
@@ -380,6 +501,61 @@ function getImageSrc(image) {
   if (src.startsWith('uploads')) return `${API}/${src}`;
 
   return src;
+}
+
+/**
+ * Reads wishlist list from localStorage.
+ */
+function getLoggedInCustomer() {
+  try {
+    const user = JSON.parse(localStorage.getItem('customerUser') || 'null');
+    return user?.email || user?.phone || user?.id ? user : null;
+  } catch {
+    return null;
+  }
+}
+
+function getWishlistItems() {
+  try {
+    const list = JSON.parse(localStorage.getItem(WISHLIST_KEY) || '[]');
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Saves/removes product in wishlist and notifies Header.
+ */
+function toggleWishlistProduct(product) {
+  if (!getLoggedInCustomer()) return getWishlistItems();
+
+  const current = getWishlistItems();
+  const exists = current.some((item) => String(item.id) === String(product.id));
+
+  const productData = {
+    id: product.id,
+    name: product.name,
+    price: Number(product.price || 0),
+    image: product.image || product.image_url || '',
+    image_url: product.image || product.image_url || '',
+    category: product.category || '',
+    short_tagline: product.short_tagline || '',
+    badge: product.badge || '',
+    rating: product.rating || '4.9',
+    review_count: product.review_count || product.reviews || 0,
+    variant_info: product.variant_info || product.variant || '',
+    stock: product.stock ?? 1,
+  };
+
+  const next = exists
+    ? current.filter((item) => String(item.id) !== String(product.id))
+    : [productData, ...current];
+
+  localStorage.setItem(WISHLIST_KEY, JSON.stringify(next));
+  window.dispatchEvent(new Event('wishlist-updated'));
+
+  return next;
 }
 
 export default ShopPage;

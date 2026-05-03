@@ -16,6 +16,8 @@ function CheckoutPage() {
   const cartItems = cart.cartItems || cart.items || [];
   const clearCart = cart.clearCart;
 
+  const [productCatalog, setProductCatalog] = useState([]);
+
   const customerUser = useMemo(() => {
     try {
       return JSON.parse(localStorage.getItem('customerUser') || 'null');
@@ -41,12 +43,17 @@ function CheckoutPage() {
   const [loading, setLoading] = useState(false);
   const [locationLoading, setLocationLoading] = useState(false);
   const [error, setError] = useState('');
+  const [showLoginPopup, setShowLoginPopup] = useState(false);
 
   const [couponCode, setCouponCode] = useState('');
   const [couponDiscount, setCouponDiscount] = useState(0);
   const [appliedCoupon, setAppliedCoupon] = useState(null);
   const [couponMessage, setCouponMessage] = useState('');
   const [couponLoading, setCouponLoading] = useState(false);
+  const [availableCoupons, setAvailableCoupons] = useState([]);
+  const [showCoupons, setShowCoupons] = useState(false);
+  const [couponsLoading, setCouponsLoading] = useState(false);
+  const [couponsLoaded, setCouponsLoaded] = useState(false);
 
   const subtotal = cartItems.reduce(
     (sum, item) => sum + Number(item.price || 0) * Number(item.quantity || 1),
@@ -59,6 +66,45 @@ function CheckoutPage() {
   const shipping = afterCouponTotal >= 1499 || afterCouponTotal === 0 ? 0 : 99;
   const grandTotal = afterCouponTotal + shipping;
   const totalItems = cartItems.reduce((sum, item) => sum + Number(item.quantity || 1), 0);
+
+  useEffect(() => {
+    fetchProductCatalog();
+  }, []);
+
+  const fetchProductCatalog = async () => {
+    try {
+      const res = await axios.get(`${API}/products`);
+      setProductCatalog(Array.isArray(res.data) ? res.data : []);
+    } catch (err) {
+      console.error('Product catalog fetch error:', err);
+      setProductCatalog([]);
+    }
+  };
+
+  const getProductFromCatalog = (item) => {
+    return productCatalog.find((p) => Number(p.id) === Number(item.id || item.product_id || item.productId));
+  };
+
+  const getCartItemsForCoupon = () => {
+    return cartItems.map((item) => {
+      const product = getProductFromCatalog(item);
+
+      return {
+        ...item,
+        id: item.id || item.product_id || item.productId,
+        product_id: item.product_id || item.id || item.productId,
+        name: item.name || product?.name || '',
+        price: Number(item.price || product?.price || 0),
+        quantity: Number(item.quantity || 1),
+        category:
+          item.category ||
+          item.product_category ||
+          item.productCategory ||
+          product?.category ||
+          '',
+      };
+    });
+  };
 
   useEffect(() => {
     if (customerUser) {
@@ -161,8 +207,109 @@ function CheckoutPage() {
     );
   };
 
-  const applyCoupon = async () => {
-    const code = couponCode.trim().toUpperCase();
+  const normalizeText = (value) =>
+    String(value || '')
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9]/g, '');
+
+  const normalizeCoupon = (coupon) => ({
+    ...coupon,
+    code: String(coupon.code || '').toUpperCase(),
+    value: Number(coupon.value || 0),
+    min_order: Number(coupon.min_order || 0),
+    max_discount: Number(coupon.max_discount || 0),
+    product_id: coupon.product_id ? String(coupon.product_id) : '',
+    category: coupon.category ? String(coupon.category) : '',
+    is_active: coupon.is_active === 1 || coupon.is_active === true || coupon.is_active === '1',
+  });
+
+  const isCouponExpired = (coupon) => {
+    if (!coupon.expiry_date) return false;
+    const expiry = new Date(String(coupon.expiry_date).slice(0, 10));
+    expiry.setHours(23, 59, 59, 999);
+    return expiry < new Date();
+  };
+
+  const getCouponCheck = (coupon) => {
+    const c = normalizeCoupon(coupon);
+    const couponCartItems = getCartItemsForCoupon();
+
+    if (!c.is_active) {
+      return { valid: false, reason: 'Inactive coupon' };
+    }
+
+    if (isCouponExpired(c)) {
+      return { valid: false, reason: 'Coupon expired' };
+    }
+
+    if (c.min_order && afterMembershipTotal < c.min_order) {
+      return { valid: false, reason: `Minimum order ₹${c.min_order}` };
+    }
+
+    if (c.product_id) {
+      const hasProduct = couponCartItems.some(
+        (item) => String(item.id || item.product_id || item.productId) === String(c.product_id)
+      );
+
+      if (!hasProduct) {
+        return { valid: false, reason: `Valid for Product #${c.product_id}` };
+      }
+    }
+
+    if (c.category) {
+      const couponCategory = normalizeText(c.category);
+
+      const hasCategory = couponCartItems.some((item) => {
+        const itemCategory = normalizeText(item.category);
+        return (
+          itemCategory &&
+          (itemCategory === couponCategory ||
+            itemCategory.includes(couponCategory) ||
+            couponCategory.includes(itemCategory))
+        );
+      });
+
+      if (!hasCategory) {
+        return { valid: false, reason: `Valid for ${c.category} category` };
+      }
+    }
+
+    return { valid: true, reason: c.category ? `Valid for ${c.category} category` : 'Applicable on this cart' };
+  };
+
+  const loadAvailableCoupons = async () => {
+    try {
+      setShowCoupons((prev) => !prev);
+
+      if (couponsLoaded) return;
+
+      setCouponsLoading(true);
+      setCouponMessage('');
+
+      let res;
+      try {
+        res = await axios.get(`${API}/coupons`);
+      } catch {
+        const adminKey = localStorage.getItem('adminKey') || '';
+        res = await axios.get(`${API}/admin/coupons`, {
+          headers: adminKey ? { 'x-admin-key': adminKey } : {},
+        });
+      }
+
+      const list = Array.isArray(res.data) ? res.data : res.data?.coupons || [];
+      setAvailableCoupons(list.map(normalizeCoupon));
+      setCouponsLoaded(true);
+    } catch (err) {
+      console.error('Available coupons load error:', err);
+      setCouponMessage('Unable to load available coupons. Please enter coupon code manually.');
+    } finally {
+      setCouponsLoading(false);
+    }
+  };
+
+  const applyCoupon = async (manualCode = '') => {
+    const code = String(manualCode || couponCode).trim().toUpperCase();
 
     if (!code) {
       setCouponMessage('Please enter coupon code.');
@@ -177,7 +324,7 @@ function CheckoutPage() {
       const res = await axios.post(`${API}/apply-coupon`, {
         code,
         cartTotal: afterMembershipTotal,
-        products: cartItems,
+        products: getCartItemsForCoupon(),
       });
 
       if (!res.data?.success) {
@@ -224,6 +371,12 @@ function CheckoutPage() {
     });
 
   const validateForm = () => {
+    if (!customerUser?.id) {
+      setShowLoginPopup(true);
+      setError('Please login before placing your order.');
+      return false;
+    }
+
     if (!cartItems.length) {
       setError('Your cart is empty.');
       return false;
@@ -248,7 +401,7 @@ function CheckoutPage() {
     const payload = {
       userId: customerUser?.id || null,
       customer,
-      items: cartItems,
+      items: getCartItemsForCoupon(),
       totalItems,
       subtotal,
       membershipDiscount,
@@ -288,12 +441,31 @@ function CheckoutPage() {
       return;
     }
 
-    const orderRes = await axios.post(`${API}/payment/create-order`, {
-      amount: grandTotal,
-      receipt: `shelke_${Date.now()}`,
-    });
+    let orderRes;
+
+    try {
+      orderRes = await axios.post(`${API}/payment/create-order`, {
+        amount: grandTotal,
+        receipt: `shelke_${Date.now()}`,
+      });
+    } catch (err) {
+      console.error('Razorpay order create error:', err.response?.data || err);
+      setLoading(false);
+      setError(
+        err.response?.data?.details ||
+          err.response?.data?.error ||
+          'Failed to create Razorpay order. Please check backend Razorpay keys and server.'
+      );
+      return;
+    }
 
     const { key, order } = orderRes.data;
+
+    if (!key || !order?.id) {
+      setLoading(false);
+      setError('Razorpay order response is invalid. Please check backend configuration.');
+      return;
+    }
 
     const options = {
       key,
@@ -511,7 +683,13 @@ function CheckoutPage() {
                 )}
 
                 <div className="checkout-coupon-box">
-                  <label>Apply Coupon</label>
+                  <div className="checkout-coupon-head">
+                    <label>Apply Coupon</label>
+                    <button type="button" className="view-coupons-btn" onClick={loadAvailableCoupons}>
+                      {showCoupons ? 'Hide Coupons' : 'View All Coupons'}
+                    </button>
+                  </div>
+
                   <div className="checkout-coupon-row">
                     <input
                       value={couponCode}
@@ -519,16 +697,60 @@ function CheckoutPage() {
                       placeholder="Enter coupon code"
                       disabled={!!appliedCoupon || couponLoading}
                     />
+
                     {appliedCoupon ? (
                       <button type="button" onClick={() => removeCoupon(true)}>
                         Remove
                       </button>
                     ) : (
-                      <button type="button" onClick={applyCoupon} disabled={couponLoading}>
+                      <button type="button" onClick={() => applyCoupon()} disabled={couponLoading}>
                         {couponLoading ? 'Checking...' : 'Apply'}
                       </button>
                     )}
                   </div>
+
+                  {showCoupons && (
+                    <div className="available-coupons-panel">
+                      {couponsLoading ? (
+                        <p className="coupon-small-text">Loading coupons...</p>
+                      ) : availableCoupons.length === 0 ? (
+                        <p className="coupon-small-text">No coupons available right now.</p>
+                      ) : (
+                        availableCoupons.map((coupon) => {
+                          const check = getCouponCheck(coupon);
+
+                          return (
+                            <div
+                              className={`available-coupon ${check.valid ? 'is-valid' : 'is-disabled'}`}
+                              key={coupon.id || coupon.code}
+                            >
+                              <div>
+                                <strong>{coupon.code}</strong>
+                                <span>
+                                  {coupon.type === 'percentage'
+                                    ? `${coupon.value}% OFF${coupon.max_discount ? ` up to ₹${coupon.max_discount}` : ''}`
+                                    : `₹${coupon.value} OFF`}
+                                </span>
+                                <small>{check.reason}</small>
+                              </div>
+
+                              <button
+                                type="button"
+                                disabled={!check.valid || !!appliedCoupon || couponLoading}
+                                onClick={() => {
+                                  setCouponCode(coupon.code);
+                                  applyCoupon(coupon.code);
+                                }}
+                              >
+                                Apply
+                              </button>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
+
                   {couponMessage && (
                     <p className={appliedCoupon ? 'coupon-success' : 'coupon-error'}>
                       {couponMessage}
@@ -575,6 +797,41 @@ function CheckoutPage() {
           )}
         </div>
       </main>
+
+      {showLoginPopup && (
+        <div className="checkout-login-overlay" role="dialog" aria-modal="true">
+          <div className="checkout-login-popup">
+            <button
+              type="button"
+              className="checkout-login-close"
+              onClick={() => setShowLoginPopup(false)}
+              aria-label="Close login popup"
+            >
+              ×
+            </button>
+
+            <span className="checkout-login-icon">👤</span>
+            <h2>Login Required</h2>
+            <p>Please login before placing your order or making payment.</p>
+
+            <button
+              type="button"
+              className="checkout-login-primary"
+              onClick={() => navigate('/login', { state: { from: '/checkout' } })}
+            >
+              Login Now
+            </button>
+
+            <button
+              type="button"
+              className="checkout-login-secondary"
+              onClick={() => setShowLoginPopup(false)}
+            >
+              Continue Shopping
+            </button>
+          </div>
+        </div>
+      )}
 
       <Footer />
     </div>

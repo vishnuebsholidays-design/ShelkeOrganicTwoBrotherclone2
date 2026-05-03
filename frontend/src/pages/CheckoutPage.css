@@ -381,3 +381,205 @@
     min-height: 38px;
   }
 }
+
+
+/* VIEW ALL COUPONS - CHECKOUT */
+.checkout-coupon-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.checkout-coupon-head label {
+  margin: 0;
+}
+
+.view-coupons-btn {
+  border: none;
+  background: transparent;
+  color: #2f5d3a;
+  font-size: 12px;
+  font-weight: 900;
+  text-decoration: underline;
+  cursor: pointer;
+  padding: 0;
+  white-space: nowrap;
+}
+
+.available-coupons-panel {
+  margin-top: 10px;
+  display: grid;
+  gap: 8px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.available-coupon {
+  border: 1px solid #dbe9de;
+  background: #fff;
+  border-radius: 12px;
+  padding: 10px;
+  display: grid;
+  grid-template-columns: 1fr 64px;
+  gap: 8px;
+  align-items: center;
+}
+
+.available-coupon strong {
+  display: block;
+  color: #2f5d3a;
+  font-size: 13px;
+  font-weight: 1000;
+  letter-spacing: 0.4px;
+}
+
+.available-coupon span,
+.available-coupon small {
+  display: block;
+  margin-top: 3px;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.available-coupon span {
+  color: #171717;
+  font-weight: 800;
+}
+
+.available-coupon small {
+  color: #6b6258;
+}
+
+.available-coupon button {
+  min-height: 34px;
+  border: none;
+  border-radius: 9px;
+  background: #2f5d3a;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.available-coupon button:disabled {
+  background: #d8d0c4;
+  color: #6b6258;
+  cursor: not-allowed;
+}
+
+.available-coupon.is-disabled {
+  opacity: 0.72;
+}
+
+.coupon-small-text {
+  margin: 0;
+  color: #6b6258;
+  font-size: 12px;
+  font-weight: 800;
+  text-align: center;
+}
+
+@media (max-width: 480px) {
+  .checkout-coupon-head {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .available-coupon {
+    grid-template-columns: 1fr;
+  }
+}
+
+
+/* Login required popup - checkout only */
+.checkout-login-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 99999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: rgba(17, 17, 17, 0.52);
+  backdrop-filter: blur(3px);
+}
+
+.checkout-login-popup {
+  position: relative;
+  width: min(92vw, 380px);
+  background: #fffdf8;
+  border: 1px solid #eadfce;
+  border-radius: 22px;
+  padding: 30px 26px 24px;
+  text-align: center;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.22);
+}
+
+.checkout-login-close {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  width: 34px;
+  height: 34px;
+  border: 1px solid #eadfce;
+  border-radius: 50%;
+  background: #fff;
+  color: #2f5d3a;
+  font-size: 23px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.checkout-login-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 62px;
+  height: 62px;
+  margin-bottom: 12px;
+  border-radius: 50%;
+  background: #f2f8ef;
+  border: 1px solid #dbe9de;
+  font-size: 28px;
+}
+
+.checkout-login-popup h2 {
+  margin: 0 0 8px;
+  color: #171717;
+  font-size: 26px;
+  font-weight: 1000;
+}
+
+.checkout-login-popup p {
+  margin: 0 0 18px;
+  color: #6b6258;
+  font-size: 14px;
+  line-height: 1.55;
+  font-weight: 700;
+}
+
+.checkout-login-primary,
+.checkout-login-secondary {
+  width: 100%;
+  min-height: 46px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 1000;
+  cursor: pointer;
+}
+
+.checkout-login-primary {
+  border: 1px solid #2f5d3a;
+  background: #2f5d3a;
+  color: #fff;
+}
+
+.checkout-login-secondary {
+  margin-top: 10px;
+  border: 1px solid #d9cdbd;
+  background: #fff;
+  color: #2f5d3a;
+}
